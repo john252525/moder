@@ -34,3 +34,8 @@ backups/
 # --- mailer ---
 mailer_state/
 backups/
+
+# --- Python кэш ---
+__pycache__/
+*.pyc
+*.pyo
