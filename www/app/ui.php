@@ -423,7 +423,7 @@ BULK;
 
     $content = <<<HTML
 <div class="toolbar">
-  <div class="chips">{$chipsHtml}</div>
+  <div class="chips">{$chipsHtml}<a class="chip" href="/stats" title="Сводная статистика">📊 Статистика</a></div>
 </div>
 {$flash}
 <form class="filters" method="get" action="/">
@@ -600,8 +600,206 @@ HTML;
 
 function ui_stats(): string
 {
-    // Заглушка на будущее
-    header('Location: /'); exit;
+    $pdo = db();
+
+    // Диапазон: по умолчанию последние 30 дней
+    $days = max(1, min(365, (int)($_GET['days'] ?? 30)));
+    $since = (new DateTimeImmutable("-{$days} days"))->format('Y-m-d 00:00:00');
+
+    // Общие цифры по статусам
+    $byStatus = [];
+    foreach ($pdo->query("SELECT status, COUNT(*) c FROM moderation_queue GROUP BY status")->fetchAll() as $r) {
+        $byStatus[$r['status']] = (int)$r['c'];
+    }
+
+    // По дням: отправлено / одобрено / отклонено
+    $daily = $pdo->prepare("
+        SELECT DATE(applied_at) AS d,
+               SUM(status='applied') AS sent,
+               SUM(status='failed')  AS failed,
+               COUNT(*)              AS touched
+          FROM moderation_queue
+         WHERE applied_at >= ?
+         GROUP BY DATE(applied_at)
+         ORDER BY d DESC
+    ");
+    $daily->execute([$since]);
+    $byDay = $daily->fetchAll();
+
+    // Одобрения/отказы по дням
+    $rev = $pdo->prepare("
+        SELECT DATE(reviewed_at) AS d,
+               SUM(status IN ('approved','applied','failed')) AS approved,
+               SUM(status='rejected')                          AS rejected
+          FROM moderation_queue
+         WHERE reviewed_at >= ?
+         GROUP BY DATE(reviewed_at)
+         ORDER BY d DESC
+    ");
+    $rev->execute([$since]);
+    $byReview = [];
+    foreach ($rev->fetchAll() as $r) { $byReview[$r['d']] = $r; }
+
+    // По проектам (за период)
+    $proj = $pdo->prepare("
+        SELECT COALESCE(project,'?') p,
+               COUNT(*) n,
+               SUM(status='applied') applied,
+               SUM(status='failed')  failed,
+               SUM(status='rejected') rejected,
+               SUM(status='pending') pending
+          FROM moderation_queue
+         WHERE created_at >= ?
+         GROUP BY p
+         ORDER BY applied DESC, n DESC
+    ");
+    $proj->execute([$since]);
+    $byProject = $proj->fetchAll();
+
+    // По отправителям (from) за период, только applied
+    $fromS = $pdo->prepare("
+        SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.from')),'—') f,
+               COUNT(*) n
+          FROM moderation_queue
+         WHERE status='applied' AND applied_at >= ?
+         GROUP BY f
+         ORDER BY n DESC
+    ");
+    $fromS->execute([$since]);
+    $byFrom = $fromS->fetchAll();
+
+    // По типам за период
+    $types = $pdo->prepare("
+        SELECT type, COUNT(*) n,
+               SUM(status='applied') applied
+          FROM moderation_queue
+         WHERE created_at >= ?
+         GROUP BY type
+         ORDER BY applied DESC
+    ");
+    $types->execute([$since]);
+    $byType = $types->fetchAll();
+
+    // Последние ошибки
+    $errs = $pdo->query("
+        SELECT id, title, apply_error, updated_at
+          FROM moderation_queue
+         WHERE apply_error IS NOT NULL AND apply_error <> ''
+         ORDER BY updated_at DESC LIMIT 10
+    ")->fetchAll();
+
+    // --- разметка ---
+    $e = static fn($s) => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
+    $statusRow = '';
+    foreach (['pending','approved','applied','rejected','failed','sent'] as $st) {
+        $statusRow .= '<tr><td>' . status_badge($st) . '</td><td><b>' . (int)($byStatus[$st] ?? 0) . '</b></td></tr>';
+    }
+    $statusRow .= '<tr><td class="muted">всего</td><td><b>' . array_sum($byStatus) . '</b></td></tr>';
+
+    $dayRow = '';
+    foreach ($byDay as $r) {
+        $rv = $byReview[$r['d']] ?? ['approved' => 0, 'rejected' => 0];
+        // пропускаем пустые дни (бывает у исторических sent-записей с applied_at)
+        if ((int)$r['sent'] === 0 && (int)($r['failed'] ?? 0) === 0
+            && (int)$rv['approved'] === 0 && (int)$rv['rejected'] === 0) {
+            continue;
+        }
+        $dayRow .= '<tr>'
+            . '<td class="nowrap">' . $e($r['d']) . '</td>'
+            . '<td><b class="ok">' . (int)$r['sent'] . '</b></td>'
+            . '<td>' . (int)($r['failed'] ?? 0) . '</td>'
+            . '<td>' . (int)$rv['approved'] . '</td>'
+            . '<td>' . (int)$rv['rejected'] . '</td>'
+            . '</tr>';
+    }
+    if ($dayRow === '') {
+        $dayRow = '<tr><td colspan="5" class="muted" style="text-align:center;padding:20px">Нет данных за период</td></tr>';
+    }
+
+    $projRow = '';
+    foreach ($byProject as $r) {
+        $projRow .= '<tr><td><b>' . $e($r['p']) . '</b></td>'
+            . '<td>' . (int)$r['n'] . '</td>'
+            . '<td><b class="ok">' . (int)$r['applied'] . '</b></td>'
+            . '<td>' . (int)$r['failed'] . '</td>'
+            . '<td>' . (int)$r['rejected'] . '</td>'
+            . '<td>' . (int)$r['pending'] . '</td></tr>';
+    }
+
+    $fromRow = '';
+    foreach ($byFrom as $r) {
+        $fromRow .= '<tr><td><code>' . $e($r['f']) . '</code></td><td><b>' . (int)$r['n'] . '</b></td></tr>';
+    }
+    if ($fromRow === '') {
+        $fromRow = '<tr><td colspan="2" class="muted">Нет отправок</td></tr>';
+    }
+
+    $typeRow = '';
+    foreach ($byType as $r) {
+        $tl = cfg('type_labels')[$r['type']] ?? $r['type'];
+        $typeRow .= '<tr><td>' . $e($tl) . '</td><td>' . (int)$r['n'] . '</td><td><b>' . (int)$r['applied'] . '</b></td></tr>';
+    }
+
+    $errRow = '';
+    foreach ($errs as $r) {
+        $errRow .= '<tr><td class="nowrap small muted">' . $e($r['updated_at']) . '</td>'
+            . '<td><a href="/item/' . $e($r['id']) . '">' . $e(mb_substr($r['title'], 0, 50)) . '</a></td>'
+            . '<td class="small" style="color:#fde68a">' . $e(mb_substr((string)$r['apply_error'], 0, 120)) . '</td></tr>';
+    }
+    if ($errRow === '') {
+        $errRow = '<tr><td colspan="3" class="muted" style="text-align:center;padding:16px">Ошибок нет</td></tr>';
+    }
+
+    $daysOpts = '';
+    foreach ([7, 14, 30, 90, 365] as $d) {
+        $daysOpts .= '<option value="' . $d . '"' . ($d === $days ? ' selected' : '') . '>' . $d . ' дней</option>';
+    }
+
+    $content = <<<HTML
+<div class="toolbar">
+  <div class="chips">
+    <a class="chip" href="/">← к очереди</a>
+    <span class="chip">за последние <b>{$days}</b> дн.</span>
+  </div>
+  <span style="flex:1"></span>
+  <form class="filters" method="get" action="/stats">
+    <select name="days" onchange="this.form.submit()">{$daysOpts}</select>
+    <noscript><button type="submit">Показать</button></noscript>
+  </form>
+</div>
+
+<div class="grid" style="grid-template-columns:1fr 1fr">
+  <div class="col-main">
+    <h3>По дням (отправлено)</h3>
+    <table class="tbl">
+      <thead><tr><th>День</th><th>Отправлено</th><th>Ошибки</th><th>Одобрено</th><th>Отклонено</th></tr></thead>
+      <tbody>{$dayRow}</tbody>
+    </table>
+  </div>
+  <div class="col-side">
+    <h3>Статусы (всё время)</h3>
+    <table class="tbl"><tbody>{$statusRow}</tbody></table>
+    <h3 style="margin-top:18px">Отправители (за период)</h3>
+    <table class="tbl"><thead><tr><th>From</th><th>Отправлено</th></tr></thead><tbody>{$fromRow}</tbody></table>
+    <h3 style="margin-top:18px">По типам</h3>
+    <table class="tbl"><thead><tr><th>Тип</th><th>Всего</th><th>Отправлено</th></tr></thead><tbody>{$typeRow}</tbody></table>
+  </div>
+</div>
+
+<h3 style="margin-top:22px">По проектам</h3>
+<table class="tbl">
+  <thead><tr><th>Проект</th><th>Всего</th><th>Отправлено</th><th>Ошибки</th><th>Отклонено</th><th>На модерации</th></tr></thead>
+  <tbody>{$projRow}</tbody>
+</table>
+
+<h3 style="margin-top:22px">Последние ошибки применения</h3>
+<table class="tbl">
+  <thead><tr><th>Когда</th><th>Запись</th><th>Ошибка</th></tr></thead>
+  <tbody>{$errRow}</tbody>
+</table>
+HTML;
+
+    return layout('Статистика', $content, true);
 }
 
 function layout(string $title, string $content, bool $wide = false): string
