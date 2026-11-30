@@ -57,8 +57,10 @@ function ui_mailer_content(): string
     <div class="chips" id="m-chips"><span class="muted small">загрузка…</span></div>
     <span style="flex:1"></span>
     <a href="/" class="btn-ghost" style="text-decoration:none">← к очереди</a>
+    <button type="button" id="m-inbox" class="btn-ghost">✉ проверить почту</button>
     <button type="button" id="m-refresh" class="btn-ghost">⟳ обновить</button>
   </div>
+  <div id="m-inbox-summary" class="chips" style="margin-bottom:10px"></div>
   <div id="m-error"></div>
   <div class="grid" style="grid-template-columns:1fr 360px">
     <div class="col-main">
@@ -103,10 +105,8 @@ function ui_mailer_js(): string
       '<span class="chip">Лимит <b>'+limit+'</b></span>'+
       '<span class="chip'+(left===0?' chip-warn':'')+'">Осталось <b>'+left+'</b></span>'+
       '<span class="chip">В очереди <b>'+ap.length+'</b></span>');
-    var acc=d.accounts||[];
-    set('m-accounts',acc.length?'<table class="tbl"><thead><tr><th>From</th><th>SMTP</th><th>SSL</th><th>Имя</th></tr></thead><tbody>'+
-      acc.map(function(a){return '<tr><td><b>'+esc(a.from)+'</b></td><td><code>'+esc(a.host)+':'+esc(a.port)+'</code></td><td>'+(a.ssl?'да':'нет')+'</td><td>'+esc(a.from_name||'—')+'</td></tr>';}).join('')+
-      '</tbody></table>':'<p class="muted small">аккаунты не заданы</p>');
+    window.__ACCOUNTS__ = d.accounts || [];
+    renderAccounts();
     set('m-approved',ap.length?'<table class="tbl"><thead><tr><th>Кому</th><th>От</th><th>Проект</th><th>Одобрено</th><th>Взят</th></tr></thead><tbody>'+
       ap.map(function(r){return '<tr><td>'+esc(r.recipients)+'</td><td><code>'+esc(r.sender||'—')+'</code></td><td>'+esc(r.project)+'</td><td class="small muted nowrap">'+esc(r.reviewed_at||'—')+'</td><td class="small">'+esc(r.claimed_at||'ждёт')+'</td></tr>';}).join('')+
       '</tbody></table>':'<p class="muted small">очередь пуста</p>');
@@ -135,6 +135,74 @@ function ui_mailer_js(): string
     if(failed.length)probs.push('<div class="notice notice-no">Failed: '+failed.length+'</div>');
     set('m-problems',probs.length?probs.join(''):'<span class="muted small">проблем нет</span>');
   }
+  var inboxData = null;
+
+  function unseenFor(from){
+    if (!inboxData || !inboxData.accounts) return null;
+    for (var i=0;i<inboxData.accounts.length;i++){
+      if (inboxData.accounts[i].from === from) return inboxData.accounts[i];
+    }
+    return null;
+  }
+
+  function renderAccounts(){
+    var acc = window.__ACCOUNTS__ || [];
+    if (!acc.length){
+      set('m-accounts','<p class="muted small">аккаунты не заданы</p>');
+      return;
+    }
+    var html = '<table class="tbl"><thead><tr><th>From</th><th>SMTP</th><th>Непрочитанных</th><th>Имя</th></tr></thead><tbody>';
+    acc.forEach(function(a){
+      var box = unseenFor(a.from);
+      var badge;
+      if (box === null){
+        badge = '<span class="muted small">—</span>';
+      } else if (box.error){
+        badge = '<span class="badge b-failed" title="'+esc(box.error)+'">ошибка</span>';
+      } else if (box.unseen === 0){
+        badge = '<span class="badge b-sent">0</span>';
+      } else {
+        badge = '<span class="badge b-pending">'+esc(box.unseen)+'</span> <span class="muted small">из '+esc(box.messages)+'</span>';
+      }
+      html += '<tr><td><b>'+esc(a.from)+'</b></td><td><code>'+esc(a.host)+':'+esc(a.port)+'</code></td><td>'+badge+'</td><td>'+esc(a.from_name||'—')+'</td></tr>';
+    });
+    html += '</tbody></table>';
+    set('m-accounts', html);
+  }
+
+  function loadInbox(){
+    var btn = document.getElementById('m-inbox');
+    if (btn) { btn.textContent = '⏳ проверяю…'; }
+    fetch('/api/mailer/inbox', {headers:{'Accept':'application/json'}, credentials:'same-origin'})
+      .then(function(r){ return r.json().then(function(d){ return {ok:r.ok, code:r.status, d:d}; }); })
+      .then(function(x){
+        if (!x.ok){
+          set('m-inbox-summary','<span class="chip chip-warn">Не удалось: HTTP '+x.code+'</span>');
+          return;
+        }
+        inboxData = (x.d && x.d.imap) || null;
+        renderAccounts();
+        // Сводка
+        if (!inboxData || !inboxData.accounts){
+          set('m-inbox-summary','<span class="chip chip-warn">Проверка ещё не запускалась</span>');
+          return;
+        }
+        var total = 0, when = inboxData.checked_at || '—';
+        var chips = inboxData.accounts.map(function(a){
+          if (a.error) return '<span class="chip chip-warn" title="'+esc(a.error)+'">'+esc(a.from)+': ошибка</span>';
+          total += (a.unseen || 0);
+          return '<span class="chip">'+esc(a.from)+' <b>'+esc(a.unseen)+'</b></span>';
+        }).join('');
+        chips = '<span class="chip"><b>'+total+'</b> непрочитанных</span>' + chips +
+                '<span class="chip muted">проверено '+esc(when)+'</span>';
+        set('m-inbox-summary', chips);
+      })
+      .catch(function(e){
+        set('m-inbox-summary','<span class="chip chip-warn">Сеть: '+esc(e.message)+'</span>');
+      })
+      .finally(function(){ if (btn) btn.textContent = '✉ проверить почту'; });
+  }
+
   function load(){
     fetch('/api/mailer/status',{headers:{'Accept':'application/json'},credentials:'same-origin'})
       .then(function(r){return r.json().then(function(d){return {ok:r.ok,code:r.status,d:d};});})
@@ -143,7 +211,11 @@ function ui_mailer_js(): string
   }
   var b=document.getElementById('m-refresh');
   if(b)b.addEventListener('click',load);
+  var ib=document.getElementById('m-inbox');
+  if(ib)ib.addEventListener('click',loadInbox);
   load();
+  // Непрочитанные подтягиваем отдельно (сразу и по клику)
+  setTimeout(loadInbox, 800);
   setInterval(load,30000);
 })();
 </script>

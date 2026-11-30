@@ -60,6 +60,7 @@ services:
       MAILER_MIN_GAP_SECONDS: ${MAILER_MIN_GAP_SECONDS:-0}
       MAILER_LOG_LEVEL: ${MAILER_LOG_LEVEL:-info}
       MAILER_STATE_DIR: /mailer-state
+      MAILER_ACCOUNTS: ${MAILER_ACCOUNTS:-}
     volumes:
       - ./www:/var/www/html:cached
       - mailer_state:/mailer-state:ro
@@ -127,6 +128,20 @@ services:
     volumes:
       - mailer_state:/data
     depends_on: [nginx]
+    networks: [moder_net]
+
+  imapcheck:
+    build:
+      context: ./mailer
+    restart: unless-stopped
+    mem_limit: 64m
+    command: ["python", "-u", "/app/imap_state.py"]
+    environment:
+      MAILER_ACCOUNTS: ${MAILER_ACCOUNTS:-}
+      MAILER_STATE_FILE: /data/state.json
+      IMAP_POLL_SECONDS: ${IMAP_POLL_SECONDS:-60}
+    volumes:
+      - mailer_state:/data
     networks: [moder_net]
 
 volumes:

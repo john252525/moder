@@ -76,6 +76,29 @@ function api_handle(string $method, string $path, array $query): never
         json_out(['id' => $id, 'status' => 'pending', 'scheduled_at' => $scheduledAt, 'deduplicated' => false], 201);
     }
 
+    // --- GET /api/mailer/inbox : непрочитанные в каждом ящике (ops) ---
+    if ($path === '/api/mailer/inbox' && $method === 'GET') {
+        require_role('ops');
+        $dir = getenv('MAILER_STATE_DIR') ?: '/mailer-state';
+        $imap = null;
+        $state = null;
+        $imapFile = $dir . '/imap.json';
+        $stateFile = $dir . '/state.json';
+        if (is_readable($imapFile)) {
+            $raw = file_get_contents($imapFile);
+            if ($raw !== false) { $d = json_decode($raw, true); if (is_array($d)) { $imap = $d; } }
+        }
+        if (is_readable($stateFile)) {
+            $raw = file_get_contents($stateFile);
+            if ($raw !== false) { $d = json_decode($raw, true); if (is_array($d)) { $state = $d; } }
+        }
+        json_out([
+            'imap' => $imap,
+            'last_loop' => $state['last_loop'] ?? null,
+            'server_time' => date('c'),
+        ]);
+    }
+
     // --- GET /api/mailer/status : состояние мейлера (только для роли ops) ---
     if ($path === '/api/mailer/status' && $method === 'GET') {
         require_role('ops');
