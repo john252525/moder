@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/core.php';
+require_once __DIR__ . '/mailer_status.php';
 
 function api_handle(string $method, string $path, array $query): never
 {
@@ -73,6 +74,12 @@ function api_handle(string $method, string $path, array $query): never
             throw $e;
         }
         json_out(['id' => $id, 'status' => 'pending', 'scheduled_at' => $scheduledAt, 'deduplicated' => false], 201);
+    }
+
+    // --- GET /api/mailer/status : состояние мейлера (только для роли ops) ---
+    if ($path === '/api/mailer/status' && $method === 'GET') {
+        require_role('ops');
+        json_out(mailer_status());
     }
 
     // --- GET /api/queue : список с фильтрами ---

@@ -24,6 +24,46 @@ function cfg(?string $key = null): mixed
 }
 
 /** Определяет роль по заголовку Authorization / X-Moder-Token. Возвращает null, если токена нет. */
+/** Все роли, чьи токены совпали с предъявленным. */
+function auth_roles(): array
+{
+    $token = null;
+    $hdr = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+    if (is_string($hdr) && preg_match('/^Bearer\s+(.+)$/i', trim($hdr), $m)) {
+        $token = trim($m[1]);
+    }
+    if ($token === null && isset($_SERVER['HTTP_X_MODER_TOKEN'])) {
+        $token = trim((string)$_SERVER['HTTP_X_MODER_TOKEN']);
+    }
+    if ($token === null && isset($_GET['token'])) {
+        $token = trim((string)$_GET['token']);
+    }
+
+    // Cookie-аутентификация для ops (страница /mailer/ шлёт fetch с cookie)
+    if ($token === null && isset($_COOKIE['moder_ops'])) {
+        $opsTokens = cfg('tokens')['ops'] ?? [];
+        foreach ($opsTokens as $t) {
+            if (hash_equals(hash('sha256', 'ops|' . $t), (string)$_COOKIE['moder_ops'])) {
+                return ['ops'];
+            }
+        }
+    }
+
+    if ($token === null || $token === '') {
+        return [];
+    }
+    $roles = [];
+    foreach (cfg('tokens') as $role => $tokens) {
+        foreach ($tokens as $t) {
+            if (hash_equals($t, $token)) {
+                $roles[] = $role;
+                break;
+            }
+        }
+    }
+    return $roles;
+}
+
 function auth_role(): ?string
 {
     $token = null;
@@ -53,16 +93,20 @@ function auth_role(): ?string
 /** Требует роль; отдаёт JSON 401/403 и завершает. */
 function require_role(string ...$roles): string
 {
-    $role = auth_role();
-    if ($role === null) {
+    $have = auth_roles();
+    if ($have === []) {
         throw new ApiError(401, 'unauthorized',
             'Missing or invalid token. Pass header: Authorization: Bearer <token> '
-            . '(roles: MODER_TOKEN_AGENT / MODER_TOKEN_MODER / MODER_TOKEN_DEVOPS)');
+            . '(roles: MODER_TOKEN_AGENT / MODER_TOKEN_MODER / MODER_TOKEN_DEVOPS / MODER_TOKEN_OPS)');
     }
-    if ($roles !== [] && !in_array($role, $roles, true)) {
-        throw new ApiError(403, 'forbidden', 'Insufficient role: ' . $role);
+    if ($roles === []) {
+        return $have[0];
     }
-    return $role;
+    $matched = array_values(array_intersect($have, $roles));
+    if ($matched === []) {
+        throw new ApiError(403, 'forbidden', 'Insufficient role: ' . implode(', ', $have));
+    }
+    return $matched[0];
 }
 
 function json_out(mixed $data, int $status = 200): never

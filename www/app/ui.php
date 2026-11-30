@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/core.php';
 require_once __DIR__ . '/render.php';
+require_once __DIR__ . '/mailer_ui.php';
 
 function ui_handle(string $method, string $path, array $query, array $post): never
 {
@@ -17,6 +18,16 @@ function ui_handle(string $method, string $path, array $query, array $post): nev
         http_response_code(503);
         header('Content-Type: text/html; charset=utf-8');
         echo layout('Не настроено', '<div class="card" style="max-width:520px;margin:80px auto"><h1>Сервис не настроен</h1><p class="muted">Задайте MODER_TOKEN_MODER в окружении (см. <code>.env.example</code>) и перезапустите контейнер.</p></div>');
+        exit;
+    }
+
+    // --- /mailer/ : вьювер состояния мейлера (свой токен ops, до moder-проверки) ---
+    if ($path === '/mailer' || $path === '/mailer/') {
+        ui_mailer_page();
+    }
+    if ($path === '/mailer/logout') {
+        setcookie('moder_ops', '', ['expires' => 1, 'path' => '/']);
+        header('Location: /mailer/');
         exit;
     }
 

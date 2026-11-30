@@ -47,10 +47,22 @@ services:
       MODER_TOKEN_AGENT: ${MODER_TOKEN_AGENT}
       MODER_TOKEN_MODER: ${MODER_TOKEN_MODER}
       MODER_TOKEN_DEVOPS: ${MODER_TOKEN_DEVOPS}
+      MODER_TOKEN_OPS: ${MODER_TOKEN_OPS:-}
       MODER_UI_SECRET: ${MODER_UI_SECRET:-}
       MODER_TZ: ${MODER_TZ:-Europe/Moscow}
+      MAILER_DRY_RUN: ${MAILER_DRY_RUN:-1}
+      MAILER_MODE: ${MAILER_MODE:-batch}
+      MAILER_DAILY_LIMIT: ${MAILER_DAILY_LIMIT:-0}
+      MAILER_BATCH_SIZE: ${MAILER_BATCH_SIZE:-0}
+      MAILER_WINDOW: ${MAILER_WINDOW:-}
+      MAILER_TZ: ${MAILER_TZ:-}
+      MAILER_POLL_INTERVAL: ${MAILER_POLL_INTERVAL:-0}
+      MAILER_MIN_GAP_SECONDS: ${MAILER_MIN_GAP_SECONDS:-0}
+      MAILER_LOG_LEVEL: ${MAILER_LOG_LEVEL:-info}
+      MAILER_STATE_DIR: /mailer-state
     volumes:
       - ./www:/var/www/html:cached
+      - mailer_state:/mailer-state:ro
     depends_on:
       mysql:
         condition: service_healthy

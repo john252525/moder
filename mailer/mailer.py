@@ -89,6 +89,28 @@ def log(msg: str, level: str = "info") -> None:
 # Фолбэк: один аккаунт из MAILER_SMTP_USER/MAILER_SMTP_PASS.
 # --------------------------------------------------------------------------- #
 
+
+def write_accounts_meta() -> None:
+    """Пишет accounts.json без секретов — для вьювера состояния."""
+    meta = []
+    for addr, acc in sorted(ACCOUNTS.items()):
+        meta.append({
+            "from": addr,
+            "user": acc.get("user"),
+            "host": acc.get("host"),
+            "port": acc.get("port"),
+            "ssl": bool(acc.get("ssl", True)),
+            "from_name": acc.get("from_name", ""),
+        })
+    path = CFG["state_file"].parent / "accounts.json"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(meta, ensure_ascii=False, indent=1))
+        log(f"wrote {path} ({len(meta)} account(s))", "debug")
+    except OSError as exc:
+        log(f"cannot write {path}: {exc}", "warn")
+
+
 def load_accounts() -> dict[str, dict[str, Any]]:
     raw = env("MAILER_ACCOUNTS")
     accounts: dict[str, dict[str, Any]] = {}
@@ -400,6 +422,7 @@ def main() -> int:
         log("no SMTP accounts configured (MAILER_ACCOUNTS / MAILER_SMTP_USER), refusing to start", "error")
         return 2
     log(f"smtp accounts: {', '.join(sorted(ACCOUNTS)) or '<none>'}")
+    write_accounts_meta()
 
     state = load_state()
     while True:
@@ -413,6 +436,8 @@ def main() -> int:
             if CFG["mode"] == "spread" and sent == 0 and budget_left(state) > 0:
                 time.sleep(min(300, CFG["poll_interval"]))
                 continue
+            state["last_loop"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            save_state(state)
             sleep_for = CFG["poll_interval"]
             if CFG["mode"] == "batch" and sent > 0:
                 sleep_for = max(60, CFG["poll_interval"])

@@ -25,6 +25,7 @@ return [
         'agent' => $tok('MODER_TOKEN_AGENT'),
         'moder' => $tok('MODER_TOKEN_MODER'),
         'devops' => $tok('MODER_TOKEN_DEVOPS'),
+        'ops' => $tok('MODER_TOKEN_OPS'),
     ],
     'max_apply_attempts' => 3,
     'types' => ['email', 'article', 'site_change', 'ad', 'other'],
