@@ -114,11 +114,22 @@ function ui_action(string $id, string $action, array $post): void
 {
     $item = fetch_item($id);
     $actor = 'moder-ui';
+    // Возврат туда, откуда пришли: из списка -> обратно в список (с сохранением фильтров),
+    // из карточки -> в карточку.
+    $fromList = (($post['back'] ?? '') === 'list');
+    $backQs = isset($post['back_qs']) ? (string)$post['back_qs'] : '';
+    if ($fromList && $backQs !== '' && preg_match('/^[?&][\w=&%.:+\-]*$/', $backQs)) {
+        $returnUrl = '/' . $backQs;
+    } elseif ($fromList) {
+        $returnUrl = '/';
+    } else {
+        $returnUrl = "/item/$id";
+    }
 
     if ($action === 'revoke') {
         if ($item['status'] !== 'approved') {
             flash('Отозвать можно только одобренное (не применённое) задание');
-            header("Location: /item/$id"); exit;
+            header("Location: $returnUrl"); exit;
         }
         db()->prepare("UPDATE moderation_queue SET status='pending', reviewed_by=NULL, reviewed_at=NULL, claimed_at=NULL WHERE id=? AND status='approved'")->execute([$id]);
         log_event($id, $actor, 'revoked', 'одобрение отозвано');
@@ -127,22 +138,22 @@ function ui_action(string $id, string $action, array $post): void
         } else {
             flash('Одобрение отозвано, задание вернулось на модерацию');
         }
-        header("Location: /item/$id"); exit;
+        header("Location: $returnUrl"); exit;
     }
 
     if ($action === 'approve') {
-        if ($item['status'] !== 'pending') { flash('Запись уже обработана'); header("Location: /item/$id"); exit; }
+        if ($item['status'] !== 'pending') { flash('Запись уже обработана'); header("Location: $returnUrl"); exit; }
         db()->prepare("UPDATE moderation_queue SET status='approved', reviewed_by=?, reviewed_at=NOW() WHERE id=? AND status='pending'")->execute([$actor, $id]);
         log_event($id, $actor, 'approved', isset($post['comment']) ? trim((string)$post['comment']) : null);
     } else {
         $reason = trim((string)($post['rejection_reason'] ?? ''));
-        if ($reason === '') { flash('Укажите причину отказа'); header("Location: /item/$id"); exit; }
-        if ($item['status'] !== 'pending') { flash('Запись уже обработана'); header("Location: /item/$id"); exit; }
+        if ($reason === '') { flash('Укажите причину отказа'); header("Location: $returnUrl"); exit; }
+        if ($item['status'] !== 'pending') { flash('Запись уже обработана'); header("Location: $returnUrl"); exit; }
         db()->prepare("UPDATE moderation_queue SET status='rejected', reviewed_by=?, reviewed_at=NOW(), rejection_reason=? WHERE id=? AND status='pending'")->execute([$actor, $reason, $id]);
         log_event($id, $actor, 'rejected', $reason);
     }
     flash($action === 'approve' ? 'Одобрено' : 'Отклонено');
-    header("Location: /item/$id"); exit;
+    header("Location: $returnUrl"); exit;
 }
 
 function flash(?string $msg = null): ?string
@@ -271,16 +282,28 @@ function ui_list(array $q): string
             ? '<input type="checkbox" class="rowcb" name="ids" value="' . e($id) . '" form="bulkForm" onclick="event.stopPropagation()">'
             : '<span class="muted">—</span>';
 
+        // текущие query-параметры для возврата в тот же список
+        $backQs = '';
+        if (!empty($_GET)) {
+            $qs = $_GET;
+            unset($qs['ui_token']);
+            if ($qs) { $backQs = '?' . http_build_query($qs); }
+        }
+        $backField = '<input type="hidden" name="back" value="list">'
+                   . '<input type="hidden" name="back_qs" value="' . e($backQs) . '">';
+
         $quick = '';
         if ($canReview) {
             $quick = '<div class="quick" onclick="event.stopPropagation()">'
                 . '<form method="post" action="/item/' . e($id) . '/approve" style="display:inline">'
+                . $backField
                 . '<button class="qbtn q-ok" title="Одобрить" type="submit">✓</button></form>'
                 . '<button class="qbtn q-no" title="Отклонить" type="button" onclick="quickReject(\'' . e($id) . '\')">✗</button>'
                 . '</div>';
         } elseif ($r['status'] === 'approved') {
             $quick = '<div class="quick" onclick="event.stopPropagation()">'
                 . '<form method="post" action="/item/' . e($id) . '/revoke" style="display:inline" onsubmit="return confirm(\'Отозвать одобрение?\')">'
+                . $backField
                 . '<button class="qbtn q-rev" title="Отозвать одобрение" type="submit">↺</button></form>'
                 . '</div>';
         }
@@ -769,7 +792,11 @@ function quickReject(id){
   if(reason.trim() === ''){ alert('Причина обязательна'); return; }
   var f = document.getElementById('quickRejectForm');
   f.action = '/item/' + id + '/reject';
-  f.innerHTML = '<input type="hidden" name="rejection_reason">';
+  var qs = location.search || '';
+  f.innerHTML = '<input type="hidden" name="rejection_reason">'
+    + '<input type="hidden" name="back" value="list">'
+    + '<input type="hidden" name="back_qs">';
+  f.querySelectorAll('input')[2].value = qs;
   f.querySelector('input').value = reason;
   f.submit();
 }

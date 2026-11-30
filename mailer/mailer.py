@@ -370,6 +370,7 @@ def run_once(state: dict[str, Any]) -> int:
                 mark_applied(item_id, "sent by mailer")
                 state["sent_today"] = int(state.get("sent_today", 0)) + 1
                 save_state(state)
+                log(f"sent {item_id}; sent_today={state['sent_today']}/{CFG['daily_limit']}", "info")
                 sent += 1
             except RuntimeError as exc:
                 log(f"cannot mark applied {item_id}: {exc}", "error")
