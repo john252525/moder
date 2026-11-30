@@ -421,6 +421,7 @@ function ui_list(array $q): string
 </form>
 BULK;
 
+
     $content = <<<HTML
 <div class="toolbar">
   <div class="chips">{$chipsHtml}<a class="chip" href="/stats" title="Сводная статистика">📊 Статистика</a></div>
@@ -680,6 +681,50 @@ function ui_stats(): string
     $types->execute([$since]);
     $byType = $types->fetchAll();
 
+    // --- Агенты (за период) ---
+    $agq = $pdo->prepare("
+        SELECT agent_name a, COUNT(*) n,
+               SUM(status='applied') applied,
+               SUM(status='rejected') rejected,
+               SUM(status='pending') pending,
+               SUM(status='failed') failed
+          FROM moderation_queue WHERE created_at >= ?
+         GROUP BY a ORDER BY n DESC
+    ");
+    $agq->execute([$since]);
+    $byAgent = $agq->fetchAll();
+
+    // --- Модераторы (за период) ---
+    $rvq = $pdo->prepare("
+        SELECT COALESCE(reviewed_by,'—') r, COUNT(*) n,
+               SUM(status IN ('approved','applied','failed')) approved,
+               SUM(status='rejected') rejected
+          FROM moderation_queue WHERE reviewed_at >= ?
+         GROUP BY r ORDER BY n DESC
+    ");
+    $rvq->execute([$since]);
+    $byReviewer = $rvq->fetchAll();
+
+    // --- Теги (за период): первый namespace каждого тега ---
+    $tagq = $pdo->prepare("
+        SELECT SUBSTRING_INDEX(t.tag, ':', 1) ns, COUNT(*) n, COUNT(DISTINCT q.id) docs
+          FROM moderation_queue q
+          JOIN JSON_TABLE(q.payload, '$.tags[*]' COLUMNS (tag VARCHAR(190) PATH '$')) t
+         WHERE q.created_at >= ?
+         GROUP BY ns ORDER BY docs DESC
+    ");
+    $tagq->execute([$since]);
+    $byTag = $tagq->fetchAll();
+
+    // --- По месяцам (всё время) ---
+    $monq = $pdo->query("
+        SELECT DATE_FORMAT(created_at,'%Y-%m') m, COUNT(*) created,
+               SUM(status='applied') applied
+          FROM moderation_queue GROUP BY m ORDER BY m DESC LIMIT 12
+    ");
+    $byMonth = $monq->fetchAll();
+    if ($byMonth !== []) { $byMonth = array_reverse($byMonth); }
+
     // Последние ошибки
     $errs = $pdo->query("
         SELECT id, title, apply_error, updated_at
@@ -755,6 +800,42 @@ function ui_stats(): string
         $daysOpts .= '<option value="' . $d . '"' . ($d === $days ? ' selected' : '') . '>' . $d . ' дней</option>';
     }
 
+    $agentRow = '';
+    foreach ($byAgent as $r) {
+        $agentRow .= '<tr><td><code>' . $e($r['a']) . '</code></td>'
+            . '<td>' . (int)$r['n'] . '</td>'
+            . '<td><b class="ok">' . (int)$r['applied'] . '</b></td>'
+            . '<td>' . (int)$r['pending'] . '</td>'
+            . '<td>' . (int)$r['rejected'] . '</td>'
+            . '<td>' . (int)$r['failed'] . '</td></tr>';
+    }
+    if ($agentRow === '') { $agentRow = '<tr><td colspan="6" class="muted" style="text-align:center;padding:16px">Нет данных</td></tr>'; }
+
+    $revRow = '';
+    foreach ($byReviewer as $r) {
+        $revRow .= '<tr><td><b>' . $e($r['r']) . '</b></td>'
+            . '<td>' . (int)$r['n'] . '</td>'
+            . '<td><b class="ok">' . (int)$r['approved'] . '</b></td>'
+            . '<td>' . (int)$r['rejected'] . '</td></tr>';
+    }
+    if ($revRow === '') { $revRow = '<tr><td colspan="4" class="muted" style="text-align:center;padding:16px">Нет данных</td></tr>'; }
+
+    $tagRow = '';
+    foreach ($byTag as $r) {
+        $tagRow .= '<tr><td><span class="tagchip">' . $e($r['ns']) . '</span></td>'
+            . '<td>' . (int)$r['docs'] . '</td>'
+            . '<td class="muted small">' . (int)$r['n'] . ' меток</td></tr>';
+    }
+    if ($tagRow === '') { $tagRow = '<tr><td colspan="3" class="muted" style="text-align:center;padding:16px">Нет тегов</td></tr>'; }
+
+    $monthRow = '';
+    foreach ($byMonth as $r) {
+        $monthRow .= '<tr><td class="nowrap">' . $e($r['m']) . '</td>'
+            . '<td>' . (int)$r['created'] . '</td>'
+            . '<td><b class="ok">' . (int)$r['applied'] . '</b></td></tr>';
+    }
+    if ($monthRow === '') { $monthRow = '<tr><td colspan="3" class="muted">Нет данных</td></tr>'; }
+
     $content = <<<HTML
 <div class="toolbar">
   <div class="chips">
@@ -790,6 +871,34 @@ function ui_stats(): string
 <table class="tbl">
   <thead><tr><th>Проект</th><th>Всего</th><th>Отправлено</th><th>Ошибки</th><th>Отклонено</th><th>На модерации</th></tr></thead>
   <tbody>{$projRow}</tbody>
+</table>
+
+<div class="grid" style="grid-template-columns:1fr 1fr;margin-top:22px">
+  <div class="col-main">
+    <h3 style="margin-top:0">По агентам (за период)</h3>
+    <table class="tbl">
+      <thead><tr><th>Агент</th><th>Всего</th><th>Отправлено</th><th>Ждёт</th><th>Отклонено</th><th>Ошибки</th></tr></thead>
+      <tbody>{$agentRow}</tbody>
+    </table>
+  </div>
+  <div class="col-side">
+    <h3 style="margin-top:0">Модераторы (за период)</h3>
+    <table class="tbl">
+      <thead><tr><th>Кто</th><th>Решений</th><th>Одобрил</th><th>Отклонил</th></tr></thead>
+      <tbody>{$revRow}</tbody>
+    </table>
+    <h3 style="margin-top:16px">Теги по namespace (за период)</h3>
+    <table class="tbl">
+      <thead><tr><th>Namespace</th><th>Записей</th><th></th></tr></thead>
+      <tbody>{$tagRow}</tbody>
+    </table>
+  </div>
+</div>
+
+<h3 style="margin-top:22px">Динамика по месяцам (всё время)</h3>
+<table class="tbl">
+  <thead><tr><th>Месяц</th><th>Создано</th><th>Отправлено</th></tr></thead>
+  <tbody>{$monthRow}</tbody>
 </table>
 
 <h3 style="margin-top:22px">Последние ошибки применения</h3>
