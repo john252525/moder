@@ -17,11 +17,16 @@
     www/public/index.php   front controller: только роутинг
     www/app/core.php       общие хелперы, auth, json, uuid, фильтры
     www/app/api.php        REST API (/api/*)
-    www/app/ui.php         серверный HTML для модера
+    www/app/ui.php         серверный HTML для модера (+ /stats)
     www/app/render.php     полиморфный рендер payload по type
-    www/app/db.php         PDO + миграция
+    www/app/db.php         PDO + версионные миграции
     www/app/config.php     конфиг (return array)
     www/app/schema.sql     схема БД (идемпотентная)
+    www/app/mailer_ui.php  страница /mailer/ (вьювер состояния отправки)
+    www/app/mailer_status.php  сбор данных для /api/mailer/status
+    www/public/m/          мобильный SPA (изолированный, чистый JS)
+    mailer/mailer.py       SMTP-отправитель (Python)
+    mailer/imap_state.py   IMAP-счётчик непрочитанных (Python)
 
 Новый тип записи: добавить в `config.php` -> `types` + `type_labels`, рендерер в
 `render.php` (ветка `match`), схему payload описать в `API.md`. Таблицу НЕ менять.
@@ -46,6 +51,13 @@
 - Статусы — строго из `config.php` -> `statuses`. Не хардкодить строки по коду.
 - Переходы статусов — только через UPDATE с проверкой текущего статуса (оптимистичная блокировка).
 - Аудит — каждое действие через `log_event()`.
+
+## Python (mailer, imapcheck)
+
+- Стандартная библиотека (smtplib, imaplib, json), без сторонних зависимостей.
+- Секреты — только из ENV (`MAILER_ACCOUNTS`). В логи пароли не писать.
+- Состояние пишем в volume (`/data`), не в образ.
+- `dry_run` по умолчанию включён (безопасно).
 
 ## Bash-скрипты
 

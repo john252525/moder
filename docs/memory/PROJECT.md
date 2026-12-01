@@ -22,6 +22,8 @@
 | БД | MySQL 9.4 |
 | Веб-сервер | nginx 1.29 (внутри), Caddy 2 (снаружи, TLS) |
 | Админка БД | phpMyAdmin 5.2 |
+| Отправка почты | отдельный контейнер `mailer` (Python 3.13, stdlib smtplib) |
+| IMAP-счётчик | отдельный контейнер `imapcheck` (Python 3.13, imaplib) |
 | Оркестрация | Docker Compose |
 
 Бэкенд — **vanilla PHP без фреймворка** (роутинг в `www/public/index.php`, слои в `www/app/`).
@@ -35,6 +37,14 @@
                               [status=approved]
                                       |
                         devops-worker (claim) --> applied / failed
+
+Поток применения по типам:
+
+    approved(email) --claim--> mailer --SMTP--> applied / failed
+    approved(прочее) --claim--> (воркер пока не реализован)
+
+`imapcheck` независимо опрашивает INBOX каждого отправителя и пишет `imap.json`
+для вьювера (сколько непрочитанных в каком ящике).
 
 - **Одна таблица** `moderation_queue` с полиморфным `payload JSON`.
 - **Полиморфный рендер** по `type` (`www/app/render.php`): email / article / site_change / ad / other.
@@ -53,7 +63,10 @@
 ## Внешние интеграции
 
 - **Caddy** (системный, на хосте) — TLS + reverse proxy. Конфиг: `/etc/caddy/sites/moder.<domain>.caddy` -> nginx:39010, `/phpmyadmin/` -> phpMyAdmin:39011.
-- **SMTP / Git / CMS / Ads API** — точки применения в `www/bin/devops-worker.sh` (сейчас заглушка).
+- **SMTP** — реальная отправка, контейнер `mailer`. Отдельные креды на каждый `from`
+  (`MAILER_ACCOUNTS` JSON). Гибкий темп: дневной лимит, batch/spread, окно, dry-run.
+- **IMAP** — счётчик непрочитанных, контейнер `imapcheck` (для вьювера `/mailer/`).
+- **Git / CMS / Ads API** — пока не реализовано (см. `BACKLOG.md`).
 
 ## Структура репозитория
 
@@ -67,6 +80,9 @@
       moder                  CLI управления стеком
       nginx/default.conf
       php/Dockerfile, php/php.ini
-      www/app/               backend (api, ui, render, core, db, config, schema)
+      www/app/               backend (api, ui, render, core, db, config, schema, mailer_*)
       www/bin/               devops-worker.sh, demo-agents.sh
       www/public/index.php   front controller
+      www/public/m/          мобильный SPA (изолированный)
+      mailer/                контейнер отправки: mailer.py, imap_state.py
+      examples/              рабочие JSON-примеры для POST /api/queue
