@@ -189,12 +189,29 @@ def peek_emails(limit: int) -> list[dict[str, Any]]:
     return detailed
 
 
+def _api_with_retry(path: str, body: dict[str, Any], attempts: int = 6) -> None:
+    """Повторяем отметку applied/failed: письмо уже ушло, потерять отметку нельзя."""
+    delays = [2, 4, 8, 16, 30, 30]
+    last: Exception | None = None
+    for i in range(attempts):
+        try:
+            api("POST", path, body)
+            return
+        except Exception as exc:  # noqa: BLE001 — сеть/5xx, ретраим
+            last = exc
+            if i < attempts - 1:
+                d = delays[min(i, len(delays) - 1)]
+                log(f"mark retry {i + 1}/{attempts} for {path}: {exc} (sleep {d}s)", "warn")
+                time.sleep(d)
+    raise RuntimeError(f"mark failed after {attempts} attempts: {last}")
+
+
 def mark_applied(item_id: str, comment: str) -> None:
-    api("POST", f"/api/devops/{item_id}/applied", {"comment": comment})
+    _api_with_retry(f"/api/devops/{item_id}/applied", {"comment": comment})
 
 
 def mark_failed(item_id: str, error: str) -> None:
-    api("POST", f"/api/devops/{item_id}/failed", {"error": error})
+    _api_with_retry(f"/api/devops/{item_id}/failed", {"error": error})
 
 
 # --------------------------------------------------------------------------- #

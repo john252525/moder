@@ -28,14 +28,15 @@ return [
         'ops' => $tok('MODER_TOKEN_OPS'),
     ],
     'max_apply_attempts' => 3,
-    'types' => ['email', 'article', 'site_change', 'ad', 'other'],
+    'types' => ['email', 'article', 'site_change', 'ad', 'telegram-direct', 'other'],
     'type_labels' => [
         'email' => 'Письмо',
         'article' => 'Статья',
         'site_change' => 'Изменение сайта',
         'ad' => 'Реклама',
+        'telegram-direct' => 'Telegram (личка)',
         'other' => 'Другое',
     ],
-    'statuses' => ['pending', 'approved', 'rejected', 'applied', 'failed', 'expired', 'sent'],
+    'statuses' => ['pending', 'approved', 'sending', 'rejected', 'applied', 'failed', 'expired', 'sent'],
 
 ];

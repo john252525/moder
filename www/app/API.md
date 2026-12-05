@@ -32,7 +32,7 @@ Base URL: `https://moder.example.com` (или http://127.0.0.1:39010 локал�
 ## 2. Список (модер/девопс/агент)
 
     GET /api/queue?status=pending&project=myproject&type=email&agent_name=bot&q=поиск&limit=50&offset=0
-    status: pending|approved|rejected|applied|failed|expired|active|archive
+    status: pending|approved|sending|rejected|applied|failed|expired|active|manual|archive
     -> { total, limit, offset, items: [...] }  (items без payload)
 
 > Для роли **agent** параметр `agent_name` в `GET /api/queue` **обязателен** (иначе
@@ -51,15 +51,25 @@ Base URL: `https://moder.example.com` (или http://127.0.0.1:39010 локал�
 
 ## 5. Воркер (devops)
 
-    POST /api/devops/claim            { "limit": 10 }   -> { items:[...], count }  // approved, атомарный захват
-    POST /api/devops/{id}/applied     { "comment": "..." }   -> applied
-    POST /api/devops/{id}/failed      { "error": "..." }     -> approved(остаётся) или failed (после N попыток)
+    POST /api/devops/claim            { "limit": 10, "types":["email"] }
+        -> { items:[...], count }   // берёт approved, атомарно переводит в sending
+                                           (CAS approved->sending, без гонок между воркерами)
+    POST /api/devops/{id}/applied     { "comment": "..." }   -> applied   (sending->applied; повтор идемпотентен, noop)
+    POST /api/devops/{id}/failed      { "error": "..." }     -> approved (если попыток меньше N) или failed (после N попыток)
+
+Ручная отметка результата для не-email (например Telegram, отправленный руками):
+    POST /api/queue/{id}/mark  { "outcome": "applied"|"failed", "comment": "..." }
+        роли: moder/ops. Только для status=approved и type != email (email — только через mailer).
 
 ## Статусы
-    pending → approved → applied
-       ↓          ↓
-    rejected   failed
-`approved` = «модер одобрил, ждёт воркер». `applied` = «реально применено».
+    pending → approved → sending → applied
+       ↓          ↓          ↓
+    rejected   failed ←──────┘
+`approved` = «модер одобрил, ждёт воркер». `sending` = «воркер захватил, применяет»
+(at-most-once: висящий `sending` — сигнал проблемы, авто-recovery нет). `applied` = «реально применено».
+
+Типы: `email`, `article`, `site_change`, `ad`, `telegram-direct`, `other`.
+Теги (`payload.tags`) дополнительно дублируются в колонки `tag1..tag3` (первые три).
 
 ## Healthcheck
     GET /health  -> { status, php, mysql, time }  (без авторизации, удобно для uptime-мониторинга)

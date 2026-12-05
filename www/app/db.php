@@ -100,5 +100,39 @@ function db_migrate(): void
                     ON DUPLICATE KEY UPDATE v = VALUES(v)");
     }
 
+    if ($version < 4) {
+        // v4: tag1..tag3 (дубли payload.tags для удобства/фильтров),
+        //     перевод type='other' c telegram-получателями в 'telegram-direct'.
+        $cols = $pdo->query('SHOW COLUMNS FROM moderation_queue')->fetchAll();
+        $have = array_column($cols, 'Field');
+        foreach (['tag1', 'tag2', 'tag3'] as $col) {
+            if (!in_array($col, $have, true)) {
+                $pdo->exec("ALTER TABLE moderation_queue ADD COLUMN `$col` VARCHAR(190) NULL");
+            }
+        }
+        // бэкфилл: первые три элемента payload.tags -> tag1..tag3
+        $pdo->exec("UPDATE moderation_queue SET
+            tag1 = JSON_UNQUOTE(JSON_EXTRACT(payload, '\$.tags[0]')),
+            tag2 = JSON_UNQUOTE(JSON_EXTRACT(payload, '\$.tags[1]')),
+            tag3 = JSON_UNQUOTE(JSON_EXTRACT(payload, '\$.tags[2]'))
+            WHERE JSON_TYPE(JSON_EXTRACT(payload, '\$.tags')) = 'ARRAY'");
+        // индексы (если ещё нет)
+        $idx = $pdo->query('SHOW INDEX FROM moderation_queue')->fetchAll();
+        $idxNames = array_column($idx, 'Key_name');
+        foreach (['tag1', 'tag2', 'tag3'] as $col) {
+            $idxName = 'idx_' . $col;
+            if (!in_array($idxName, $idxNames, true)) {
+                $pdo->exec("ALTER TABLE moderation_queue ADD KEY `$idxName` (`$col`)");
+            }
+        }
+        // перевод telegram-записей из 'other'
+        $pdo->exec("UPDATE moderation_queue SET type='telegram-direct'
+                    WHERE type='other'
+                      AND JSON_TYPE(JSON_EXTRACT(payload, '\$.to')) = 'ARRAY'
+                      AND JSON_UNQUOTE(JSON_EXTRACT(payload, '\$.to[0]')) LIKE '@%'");
+        $pdo->exec("INSERT INTO schema_meta (k, v) VALUES ('schema_version', '4')
+                    ON DUPLICATE KEY UPDATE v = VALUES(v)");
+    }
+
     $done = true;
 }

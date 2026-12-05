@@ -48,6 +48,7 @@ function render_payload(string $type, array $p): string
         'article' => render_article($p),
         'site_change' => render_site_change($p),
         'ad' => render_ad($p),
+        'telegram-direct' => render_telegram_direct($p),
         default => render_generic($p),
     };
 }
@@ -214,6 +215,26 @@ function render_ad(array $p): string
     }
     $txt = p_str($p, 'text');
     if ($txt !== '') { $o .= '<pre class="mail-text">' . e($txt) . '</pre>'; }
+    $o .= '</div>';
+    return $o;
+}
+
+function render_telegram_direct(array $p): string
+{
+    $to = p_list($p, 'to');
+    $from = p_str($p, 'from');
+    $subject = p_str($p, 'subject');
+    $body = p_str($p, 'body');
+
+    $o = '<div class="block telegram">';
+    $o .= '<table class="kv">';
+    if ($from !== '') { $o .= '<tr><th>От</th><td>' . e($from) . '</td></tr>'; }
+    $o .= '<tr><th>Кому (Telegram)</th><td>' . e(implode(', ', array_map(static fn($x) => (string)$x, $to))) . '</td></tr>';
+    if ($subject !== '') { $o .= '<tr><th>Тема</th><td><b>' . e($subject) . '</b></td></tr>'; }
+    $o .= '</table>';
+    if ($body !== '') {
+        $o .= '<div class="tg-bubble"><pre class="mail-text">' . e($body) . '</pre></div>';
+    }
     $o .= '</div>';
     return $o;
 }

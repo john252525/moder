@@ -8,6 +8,9 @@ CREATE TABLE IF NOT EXISTS moderation_queue (
   title           VARCHAR(500)  NOT NULL,
   reason          TEXT          NOT NULL,
   payload         JSON          NOT NULL,
+  tag1            VARCHAR(190)  NULL,
+  tag2            VARCHAR(190)  NULL,
+  tag3            VARCHAR(190)  NULL,
   scheduled_at    DATETIME      NULL,
   status          VARCHAR(16)   NOT NULL DEFAULT 'pending',
   reviewed_by     VARCHAR(120)  NULL,
@@ -25,6 +28,9 @@ CREATE TABLE IF NOT EXISTS moderation_queue (
   KEY idx_agent (agent_name),
   KEY idx_created (created_at),
   KEY idx_type (type),
+  KEY idx_tag1 (tag1),
+  KEY idx_tag2 (tag2),
+  KEY idx_tag3 (tag3),
   KEY idx_sched (status, scheduled_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

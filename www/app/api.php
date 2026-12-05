@@ -62,11 +62,17 @@ function api_handle(string $method, string $path, array $query): never
                 json_out(['id' => $ex['id'], 'status' => $ex['status'], 'deduplicated' => true], 200);
             }
             $id = uuid4();
+            // Дублируем первые три тега в отдельные колонки (пока — для удобства/фильтров,
+            // payload.tags остаётся источником правды).
+            $tags = $payload['tags'] ?? [];
+            $t1 = is_array($tags) && isset($tags[0]) && is_scalar($tags[0]) ? (string)$tags[0] : null;
+            $t2 = is_array($tags) && isset($tags[1]) && is_scalar($tags[1]) ? (string)$tags[1] : null;
+            $t3 = is_array($tags) && isset($tags[2]) && is_scalar($tags[2]) ? (string)$tags[2] : null;
             $ins = $pdo->prepare(
-                'INSERT INTO moderation_queue (id, idempotency_key, type, project, agent_name, title, reason, payload, scheduled_at, status)
-                 VALUES (?,?,?,?,?,?,?,?,?, \'pending\')'
+                'INSERT INTO moderation_queue (id, idempotency_key, type, project, agent_name, title, reason, payload, tag1, tag2, tag3, scheduled_at, status)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?, \'pending\')'
             );
-            $ins->execute([$id, $idempotency, $type, $project, $agent, $title, $reason, $payloadJson, $scheduledAt]);
+            $ins->execute([$id, $idempotency, $type, $project, $agent, $title, $reason, $payloadJson, $t1, $t2, $t3, $scheduledAt]);
             log_event($id, $agent, 'created');
             $pdo->commit();
         } catch (Throwable $e) {
@@ -288,7 +294,6 @@ function api_handle(string $method, string $path, array $query): never
             $st = $pdo->prepare(
                 "SELECT * FROM moderation_queue
                   WHERE status = 'approved'
-                    AND (claimed_at IS NULL OR claimed_at < NOW() - INTERVAL 10 MINUTE)
                     AND apply_attempts < ?
                     AND (scheduled_at IS NULL OR scheduled_at <= UTC_TIMESTAMP())
                     $typeSql
@@ -298,11 +303,18 @@ function api_handle(string $method, string $path, array $query): never
             );
             $st->execute($args);
             $rows = $st->fetchAll();
-            $upd = $pdo->prepare('UPDATE moderation_queue SET claimed_at=NOW(), apply_attempts=apply_attempts+1 WHERE id=?');
+            $upd = $pdo->prepare(
+                "UPDATE moderation_queue
+                    SET status='sending', claimed_at=NOW(), apply_attempts=apply_attempts+1
+                  WHERE id=? AND status='approved'"
+            );
+            $reSel = $pdo->prepare('SELECT * FROM moderation_queue WHERE id=?');
             foreach ($rows as $r) {
                 $upd->execute([$r['id']]);
+                if ($upd->rowCount() === 0) { continue; }
                 log_event((string)$r['id'], 'devops', 'claimed');
-                $claimed[] = item_to_array($r);
+                $reSel->execute([$r['id']]);
+                $claimed[] = item_to_array((array)$reSel->fetch());
             }
             $pdo->commit();
         } catch (Throwable $e) {
@@ -318,10 +330,14 @@ function api_handle(string $method, string $path, array $query): never
         $d = json_body();
         $comment = isset($d['comment']) && is_string($d['comment']) ? trim($d['comment']) : null;
         $item = fetch_item($m[1]);
-        if (!in_array($item['status'], ['approved'], true)) {
-            throw new ApiError(409, 'conflict', "Cannot apply item in status '{$item['status']}'");
+        if ($item['status'] === 'applied') {
+            // Идемпотентно: воркер мог не получить 200 из-за сбоя — повтор безопасен.
+            json_out(['id' => $m[1], 'status' => 'applied', 'noop' => true]);
         }
-        $st = db()->prepare("UPDATE moderation_queue SET status='applied', applied_at=NOW(), apply_error=NULL WHERE id=? AND status='approved'");
+        if ($item['status'] !== 'sending') {
+            throw new ApiError(409, 'conflict', "Cannot apply item in status '{$item['status']}' (expected 'sending')");
+        }
+        $st = db()->prepare("UPDATE moderation_queue SET status='applied', applied_at=NOW(), apply_error=NULL WHERE id=? AND status='sending'");
         $st->execute([$m[1]]);
         if ($st->rowCount() === 0) {
             throw new ApiError(409, 'conflict', 'State changed concurrently');
@@ -336,12 +352,15 @@ function api_handle(string $method, string $path, array $query): never
         $d = json_body();
         $err = str_req($d, 'error', 5000);
         $item = fetch_item($m[1]);
-        if ($item['status'] !== 'approved') {
-            throw new ApiError(409, 'conflict', "Cannot fail item in status '{$item['status']}'");
+        if ($item['status'] === 'failed') {
+            json_out(['id' => $m[1], 'status' => 'failed', 'terminal' => true, 'noop' => true]);
+        }
+        if ($item['status'] !== 'sending') {
+            throw new ApiError(409, 'conflict', "Cannot fail item in status '{$item['status']}' (expected 'sending')");
         }
         $terminal = (int)$item['apply_attempts'] >= (int)cfg('max_apply_attempts');
-        $newStatus = $terminal ? 'failed' : 'approved'; // остаётся approved для повторной попытки
-        $st = db()->prepare('UPDATE moderation_queue SET status=?, apply_error=?, claimed_at=NULL WHERE id=?');
+        $newStatus = $terminal ? 'failed' : 'approved'; // не терминально — вернуть в очередь
+        $st = db()->prepare('UPDATE moderation_queue SET status=?, apply_error=?, claimed_at=NULL WHERE id=? AND status=\'sending\'');
         $st->execute([$newStatus, $err, $m[1]]);
         log_event($m[1], $role, $terminal ? 'failed_terminal' : 'apply_error', $err);
         json_out(['id' => $m[1], 'status' => $newStatus, 'terminal' => $terminal]);

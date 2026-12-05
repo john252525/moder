@@ -1,6 +1,6 @@
 # Current state
 
-Last updated: 2026-11-30
+Last updated: 2026-12-05
 
 > Единственное место, где написано «где мы сейчас». Не дублируй в PROJECT.md.
 
@@ -34,6 +34,15 @@ Last updated: 2026-11-30
 - Инфраструктурные фиксы: mem_limit всем сервисам против OOM, nginx резолвит php
   динамически (resolver 127.0.0.11), mysql экономные настройки.
 - Документация: `README.md`, `www/app/API.md`, `examples/` с рабочими JSON, memory layer.
+
+## Done (iter 017)
+
+- Статус `sending` (at-most-once): claim атомарно переводит approved→sending (CAS), два воркера не возьмут одно; висящий `sending` = сигнал проблемы, авто-recovery нет.
+- Идемпотентность devops: `/applied` из `applied` → 200 noop; mailer ретраит mark_applied/failed с backoff (2..30с).
+- Теги продублированы в колонки `tag1..tag3` (миграция v4 + бэкфилл; api.php пишет при INSERT; индексы). payload.tags пока остаётся.
+- Новый тип `telegram-direct` (личка); старые 10 `other` с `@user` переведены; рендер `render_telegram_direct`.
+- Ручная пометка не-email: `POST /api/queue/{id}/mark {outcome,comment}` (moder/ops, только approved и type!=email) + кнопки в карточке UI; фильтр `?status=manual`.
+- Бэкфилл реальных текстов 5 телег от 2026-12-03 (добавлена приписка про API, отправленная вручную).
 
 ## In progress
 

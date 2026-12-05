@@ -90,7 +90,7 @@ function ui_handle(string $method, string $path, array $query, array $post): nev
             http_response_code(400);
             echo layout('Неверный id', '<div class="card" style="max-width:520px;margin:60px auto"><h1>Неверный id</h1><p class="muted">Ожидается UUID, получено: <code>' . e($m[1]) . '</code></p><p><a href="/">← К очереди</a></p></div>');
             exit;
-        case preg_match('#^/item/([0-9a-f-]{36})/(approve|reject|revoke)$#', $path, $m) && $method === 'POST':
+        case preg_match('#^/item/([0-9a-f-]{36})/(approve|reject|revoke|mark)$#', $path, $m) && $method === 'POST':
             ui_action($m[1], $m[2], $post); exit;
         case $path === '/bulk' && $method === 'POST':
             ui_bulk($post); exit;
@@ -148,6 +148,35 @@ function ui_action(string $id, string $action, array $post): void
             flash('Внимание: задание уже было взято воркером — отозвано, но проверьте дубли');
         } else {
             flash('Одобрение отозвано, задание вернулось на модерацию');
+        }
+        header("Location: $returnUrl"); exit;
+    }
+
+    if ($action === 'mark') {
+        // Ручная пометка результата для НЕ-email (телега и т.п.). Email — только через mailer.
+        if ($item['type'] === 'email') {
+            flash('Email нельзя отметить вручную — им занимается mailer');
+            header("Location: $returnUrl"); exit;
+        }
+        if ($item['status'] !== 'approved') {
+            flash('Отметить можно только одобренное (approved) задание');
+            header("Location: $returnUrl"); exit;
+        }
+        $outcome = (string)($post['outcome'] ?? '');
+        $comment = trim((string)($post['comment'] ?? ''));
+        if ($outcome === 'applied') {
+            db()->prepare("UPDATE moderation_queue SET status='applied', applied_at=NOW(), apply_error=NULL WHERE id=? AND status='approved'")
+                ->execute([$id]);
+            log_event($id, $actor, 'manual_applied', $comment !== '' ? $comment : 'отмечено вручную');
+            flash('Отмечено как отправленное');
+        } elseif ($outcome === 'failed') {
+            if ($comment === '') { flash('Укажите, что не вышло'); header("Location: $returnUrl"); exit; }
+            db()->prepare("UPDATE moderation_queue SET status='failed', apply_error=? WHERE id=? AND status='approved'")
+                ->execute([$comment, $id]);
+            log_event($id, $actor, 'manual_failed', $comment);
+            flash('Отмечено как не отправленное');
+        } else {
+            flash('Неизвестный результат');
         }
         header("Location: $returnUrl"); exit;
     }
@@ -272,6 +301,8 @@ function ui_list(array $q): string
     $statusOpts = [
         'pending' => 'На модерации',
         'approved' => 'Одобрено (в работе)',
+        'sending' => 'Отправляется (в работе)',
+        'manual' => 'Ждут ручной отметки',
         'applied' => 'Применено',
         'rejected' => 'Отклонено',
         'failed' => 'Ошибка применения',
@@ -478,7 +509,7 @@ function sched_cell(?string $scheduledUtc, string $status): string
     }
     $local = dt_local_iso($scheduledUtc);
     [$dStart, $dEnd] = day_bounds_utc();
-    $alive = in_array($status, ['pending', 'approved', 'failed'], true);
+    $alive = in_array($status, ['pending', 'approved', 'sending', 'failed'], true);
     $cls = 'sched';
     $tag = '';
     if ($scheduledUtc < $dStart) {
@@ -497,6 +528,7 @@ function status_badge(string $s): string
     $map = [
         'pending' => ['На модерации', 'b-pending'],
         'approved' => ['Одобрено', 'b-approved'],
+        'sending' => ['Отправляется', 'b-approved'],
         'applied' => ['Применено', 'b-applied'],
         'rejected' => ['Отклонено', 'b-rejected'],
         'failed' => ['Ошибка', 'b-failed'],
@@ -539,13 +571,27 @@ function ui_item(string $id): string
 HTML;
     } elseif ($r['status'] === 'rejected') {
         $actions = '<div class="notice notice-no">Отклонено: ' . e((string)$r['rejection_reason']) . '</div>';
-    } elseif (in_array($r['status'], ['approved','applied'], true)) {
-        $info = $r['status'] === 'applied'
-            ? 'Применено: ' . e((string)$r['applied_at'])
-            : 'Одобрено: ' . e((string)$r['reviewed_at']) . ' · ждёт devops-воркер';
+    } elseif (in_array($r['status'], ['approved','sending','applied'], true)) {
+        if ($r['status'] === 'applied') {
+            $info = 'Применено: ' . e((string)$r['applied_at']);
+        } elseif ($r['status'] === 'sending') {
+            $info = 'В работе (sending): взято воркером ' . e((string)$r['claimed_at']) . '. Если висит долго — что-то пошло не так.';
+        } else {
+            $info = 'Одобрено: ' . e((string)$r['reviewed_at']) . ' · ждёт devops-воркер';
+        }
         $actions = '<div class="notice notice-ok">' . $info . '</div>';
         if ($r['apply_error']) { $actions .= '<div class="notice notice-warn">Последняя ошибка: ' . e((string)$r['apply_error']) . '</div>'; }
         if ($r['status'] === 'approved') {
+            // Для НЕ-email — ручная пометка результата (например, отправил телегу руками).
+            if ($r['type'] !== 'email') {
+                $actions .= '<form method="post" action="/item/' . e($id) . '/mark" class="act act-ok" onsubmit="return confirm(\'Отметить как отправленное?\')">'
+                    . '<input type="hidden" name="outcome" value="applied">'
+                    . '<button class="btn-ok" type="submit">✓ Отправлено (вручную)</button></form>'
+                    . '<form method="post" action="/item/' . e($id) . '/mark" class="act act-no" onsubmit="return confirm(\'Отметить как не отправленное?\')">'
+                    . '<input type="hidden" name="outcome" value="failed">'
+                    . '<textarea name="comment" placeholder="Что не вышло (например: нет такого пользователя)" required></textarea>'
+                    . '<button class="btn-no" type="submit">✗ Не вышло</button></form>';
+            }
             $actions .= '<form method="post" action="/item/' . e($id) . '/revoke" class="act" onsubmit="return confirm(\'Отозвать одобрение и вернуть на модерацию?\')">'
                 . '<button class="btn-rev" type="submit">↺ Отозвать одобрение</button></form>';
         }

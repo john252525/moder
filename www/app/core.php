@@ -259,7 +259,8 @@ function build_filters(array $q, string $role): array
     $a = [];
     if (isset($q['status']) && $q['status'] !== '') {
         $st = (string)$q['status'];
-        if ($st === 'active') { $w[] = "status IN ('pending','approved')"; }
+        if ($st === 'active') { $w[] = "status IN ('pending','approved','sending')"; }
+        elseif ($st === 'manual') { $w[] = "status = 'approved' AND type <> 'email'"; }
         elseif ($st === 'archive') { $w[] = "status IN ('rejected','applied','failed','expired','sent')"; }
         elseif (in_array($st, cfg('statuses'), true)) { $w[] = 'status = ?'; $a[] = $st; }
     }
@@ -271,7 +272,7 @@ function build_filters(array $q, string $role): array
     if ($schedule !== '' && $schedule !== 'all') {
         [$dStart, $dEnd] = day_bounds_utc();
         // «просрочено» = плановое время уже прошло, а действие ещё живо
-        $alive = "status IN ('pending','approved','failed')";
+        $alive = "status IN ('pending','approved','sending','failed')";
         if ($schedule === 'overdue') {
             // просрочено: плановое время раньше начала сегодня, а действие ещё живо
             $w[] = "scheduled_at IS NOT NULL AND scheduled_at < ? AND {$alive}";
