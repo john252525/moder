@@ -1,6 +1,6 @@
 # Current state
 
-Last updated: 2026-12-05
+Last updated: 2026-12-06
 
 > Единственное место, где написано «где мы сейчас». Не дублируй в PROJECT.md.
 
@@ -49,6 +49,11 @@ Last updated: 2026-12-05
 - Лимит на каждый from-ящик: `MAILER_DAILY_LIMIT_PER_FROM` (0=без лимита) поверх общего daily_limit.
   state.sent_by_from, sendable_froms; claim принимает `from:[...]`; release (sending->approved, attempt-1)
   для случая, когда ящик исчерпал бюджет в середине батча. env в compose/.env.example.
+
+## Done (iter 019)
+
+- Окно `MAILER_WINDOW` действует глобально (batch и spread), поддержка окна через полночь.
+  Вне окна воркер спит до открытия. ADR-013.
 
 ## In progress
 

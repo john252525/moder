@@ -363,21 +363,25 @@ def parse_window(raw: str) -> tuple[int, int]:
 
 
 def in_window() -> bool:
-    if CFG["mode"] != "spread":
-        return True
+    # Окно действует всегда (не только в spread): ночью не шлём ни в каком режиме.
     start, end = parse_window(CFG["window"])
     now = datetime.now(ZoneInfo(CFG["tz"])) if ZoneInfo else datetime.now()
     cur = now.hour * 60 + now.minute
-    return start <= cur <= end
+    if start <= end:
+        return start <= cur <= end
+    # окно через полночь, напр. 22:00-06:00
+    return cur >= start or cur <= end
 
 
 def seconds_until_window() -> int:
+    """Сколько секунд до ближайшего открытия окна (для сна вне окна)."""
     start, _ = parse_window(CFG["window"])
     now = datetime.now(ZoneInfo(CFG["tz"])) if ZoneInfo else datetime.now()
     cur = now.hour * 60 + now.minute
     if cur < start:
         return (start - cur) * 60
-    return 60  # уже вне окна после конца — проверим через минуту
+    # после начала, но вне окна (после конца) — ждём до завтрашнего старта
+    return (24 * 60 - cur + start) * 60
 
 
 # --------------------------------------------------------------------------- #
