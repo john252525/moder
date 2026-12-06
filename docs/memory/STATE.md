@@ -58,7 +58,7 @@ Last updated: 2026-12-06 (iter 020)
 ## Done (iter 020)
 
 - Переименование домена: moder.apitly.ru -> gate.apitly.ru (.env PMA_ABSOLUTE_URI, README, API.md).
-  Caddy-конфиг вне папки: готовый deploy/gate.apitly.ru.caddy (установка — вручную).
+  Caddy применён: /etc/caddy/sites/gate.apitly.ru.caddy установлен, старый moder удалён, reload выполнен; gate.apitly.ru/health=200, /phpmyadmin/=200.
 - UI: статус и тип выводятся сырой строкой из БД (без переименования), цвет бейджа сохранён (осн. UI + SPA).
 - title и reason — необязательные поля API (str_opt).
 - Теги: единый источник — колонки tag1..tag3. payload.tags больше не пишется/читается; бэкфилл 105/105

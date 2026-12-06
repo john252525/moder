@@ -40,7 +40,7 @@ phpMyAdmin: https://gate.apitly.ru/phpmyadmin/ — логин root или moder.
 ## Автозапуск
 Все контейнеры с `restart: unless-stopped` — поднимутся после `systemctl restart docker`.
 Системный Caddy конфиг: `/etc/caddy/sites/gate.apitly.ru.caddy`.
-Готовый файл лежит в `deploy/gate.apitly.ru.caddy` (установить в `/etc/caddy/sites/` и перезагрузить Caddy).
+Готовый файл — `deploy/gate.apitly.ru.caddy`; установлен в `/etc/caddy/sites/gate.apitly.ru.caddy`, старый moder-конфиг удалён, Caddy перезагружен (2026-12-06).
 
 ## Пересборка PHP
 Если меняли `php/Dockerfile` или `php/php.ini`:
