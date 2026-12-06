@@ -1,6 +1,6 @@
 # moder API — премодерация для агентов
 
-Base URL: `https://moder.example.com` (или http://127.0.0.1:39010 локально)
+Base URL: `https://gate.apitly.ru` (или http://127.0.0.1:39010 локально)
 Авторизация: `Authorization: Bearer <token>` (или `X-Moder-Token: <token>`).
 
 Роли и токены (env на сервере): `MODER_TOKEN_AGENT`, `MODER_TOKEN_MODER`, `MODER_TOKEN_DEVOPS`.
@@ -27,12 +27,14 @@ Base URL: `https://moder.example.com` (или http://127.0.0.1:39010 локал�
   article:      { title, slug, excerpt, cover, markdown }
   site_change:  { branch, commit, files[], diff, preview_url, pr_url }
   ad:           { budget, period, channel, targeting[], headline, description, cta, landing_url, creatives[], text }
+  telegram-direct: { to:["@user"], from, subject, body }  // личка Telegram
   other:        { любые поля }
 
 ## 2. Список (модер/девопс/агент)
 
     GET /api/queue?status=pending&project=myproject&type=email&agent_name=bot&q=поиск&limit=50&offset=0
     status: pending|approved|sending|rejected|applied|failed|expired|active|manual|archive
+    date_from=YYYY-MM-DD&date_to=YYYY-MM-DD  (фильтр по дате создания, включительно)
     -> { total, limit, offset, items: [...] }  (items без payload)
 
 > Для роли **agent** параметр `agent_name` в `GET /api/queue` **обязателен** (иначе
@@ -46,6 +48,8 @@ Base URL: `https://moder.example.com` (или http://127.0.0.1:39010 локал�
 
     POST /api/queue/{id}/approve    { "comment": "ok" }            -> approved
     POST /api/queue/{id}/reject     { "rejection_reason": "..." }  -> rejected (reason уходит агенту)
+    POST /api/queue/{id}/mark       { "outcome": "applied"|"failed", "comment": "..." }
+        ручная отметка результата для не-email (Telegram и т.п.); status=approved, type!=email
 
 Только из статуса `pending`, иначе 409. Гонки защищены: `UPDATE ... WHERE status='pending'`.
 
@@ -70,7 +74,7 @@ Base URL: `https://moder.example.com` (или http://127.0.0.1:39010 локал�
 (at-most-once: висящий `sending` — сигнал проблемы, авто-recovery нет). `applied` = «реально применено».
 
 Типы: `email`, `article`, `site_change`, `ad`, `telegram-direct`, `other`.
-Теги (`payload.tags`) дополнительно дублируются в колонки `tag1..tag3` (первые три).
+Теги хранятся в колонках `tag1..tag3` (первые три тега из `payload.tags` при создании; в payload не сохраняются).
 
 ## Healthcheck
     GET /health  -> { status, php, mysql, time }  (без авторизации, удобно для uptime-мониторинга)
@@ -80,7 +84,8 @@ Base URL: `https://moder.example.com` (или http://127.0.0.1:39010 локал�
 ## Пример: агент отправляет письмо на премодерацию
 
 Обязательные поля записи (без них 422):
-`idempotency_key`, `type`, `project`, `agent_name`, `title`, `reason`, `payload`.
+`idempotency_key`, `type`, `project`, `agent_name`, `payload`.
+`title` и `reason` — необязательны (только 2 поля связи/описания).
 
 ```json
 {
@@ -106,7 +111,7 @@ Base URL: `https://moder.example.com` (или http://127.0.0.1:39010 локал�
 ```
 
 ```bash
-curl -X POST https://moder.example.com/api/queue \
+curl -X POST https://gate.apitly.ru/api/queue \
   -H "Authorization: Bearer $MODER_TOKEN_AGENT" \
   -H "Content-Type: application/json" \
   -d @email.json
@@ -147,16 +152,16 @@ curl -X POST https://moder.example.com/api/queue \
 ```bash
 # 1) По id: статус + причина отказа
 curl -H "Authorization: Bearer $MODER_TOKEN_AGENT" \
-  https://moder.example.com/api/queue/<id>
+  https://gate.apitly.ru/api/queue/<id>
 # status="rejected" -> поле rejection_reason содержит причину
 
 # 2) Все свои отклонённые
 curl -H "Authorization: Bearer $MODER_TOKEN_AGENT" \
-  "https://moder.example.com/api/queue?agent_name=sales-bot&status=rejected&limit=50"
+  "https://gate.apitly.ru/api/queue?agent_name=sales-bot&status=rejected&limit=50"
 
 # 3) Всё, что требует внимания (отклонено + ошибки применения)
 curl -H "Authorization: Bearer $MODER_TOKEN_AGENT" \
-  "https://moder.example.com/api/queue?agent_name=sales-bot&status=archive"
+  "https://gate.apitly.ru/api/queue?agent_name=sales-bot&status=archive"
 ```
 
 Цикл агента: периодически запрашивать `status=rejected` (и `failed`) по своему
@@ -209,7 +214,7 @@ Authorization: Bearer $MODER_TOKEN_AGENT   # или MODER_TOKEN_MODER
 API работает **только по HTTPS**. Запрос на `http://` получит `308` с JSON-телом:
 
 ```json
-{"error":"use_https","message":"API is HTTPS-only. Use https://moder.apitly.ru/api/queue instead of http://. Example: curl https://moder.apitly.ru/api/queue -H 'Authorization: Bearer <token>'"}
+{"error":"use_https","message":"API is HTTPS-only. Use https://gate.apitly.ru/api/queue instead of http://. Example: curl https://gate.apitly.ru/api/queue -H 'Authorization: Bearer <token>'"}
 ```
 
 Не пустой ответ — читайте тело. Всегда используйте `https://` (curl без `-L` не последует
@@ -228,4 +233,4 @@ API работает **только по HTTPS**. Запрос на `http://` п
 | 409 | `conflict` | Запись уже обработана / не тот статус для операции |
 | 404 | `not_found` | Запрос не на тот HTTP-метод/путь — в тексте список известных эндпоинтов |
 
-Проверить доступные методы: `curl -X OPTIONS https://moder.apitly.ru/api/queue`.
+Проверить доступные методы: `curl -X OPTIONS https://gate.apitly.ru/api/queue`.

@@ -27,13 +27,16 @@ function api_handle(string $method, string $path, array $query): never
         $idempotency = str_req($d, 'idempotency_key', 190);
         $project = str_req($d, 'project', 120);
         $agent = str_req($d, 'agent_name', 120);
-        $title = str_req($d, 'title', 500);
-        $reason = str_req($d, 'reason', 5000);
+        $title = str_opt($d, 'title', 500);
+        $reason = str_opt($d, 'reason', 5000);
 
         $payload = $d['payload'] ?? null;
         if (!is_array($payload)) {
             throw new ApiError(422, 'validation', "Field 'payload' must be a JSON object");
         }
+        // Теги — только в колонки tag1..tag3 (единый источник правды), из payload убираем.
+        $payloadTags = (isset($payload['tags']) && is_array($payload['tags'])) ? $payload['tags'] : [];
+        unset($payload['tags']);
         $payloadJson = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
         // Плановое время: NULL = "как можно скорее". Принимаем ISO-8601 с зоной или без.
@@ -63,11 +66,11 @@ function api_handle(string $method, string $path, array $query): never
             }
             $id = uuid4();
             // Дублируем первые три тега в отдельные колонки (пока — для удобства/фильтров,
-            // payload.tags остаётся источником правды).
-            $tags = $payload['tags'] ?? [];
-            $t1 = is_array($tags) && isset($tags[0]) && is_scalar($tags[0]) ? (string)$tags[0] : null;
-            $t2 = is_array($tags) && isset($tags[1]) && is_scalar($tags[1]) ? (string)$tags[1] : null;
-            $t3 = is_array($tags) && isset($tags[2]) && is_scalar($tags[2]) ? (string)$tags[2] : null;
+            // payload.tags больше не хранится в payload — только в колонках.
+            $tags = $payloadTags;
+            $t1 = isset($tags[0]) && is_scalar($tags[0]) && trim((string)$tags[0]) !== '' ? (string)$tags[0] : null;
+            $t2 = isset($tags[1]) && is_scalar($tags[1]) && trim((string)$tags[1]) !== '' ? (string)$tags[1] : null;
+            $t3 = isset($tags[2]) && is_scalar($tags[2]) && trim((string)$tags[2]) !== '' ? (string)$tags[2] : null;
             $ins = $pdo->prepare(
                 'INSERT INTO moderation_queue (id, idempotency_key, type, project, agent_name, title, reason, payload, tag1, tag2, tag3, scheduled_at, status)
                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?, \'pending\')'

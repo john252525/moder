@@ -1,6 +1,6 @@
 # Current state
 
-Last updated: 2026-12-06
+Last updated: 2026-12-06 (iter 020)
 
 > Единственное место, где написано «где мы сейчас». Не дублируй в PROJECT.md.
 
@@ -54,6 +54,19 @@ Last updated: 2026-12-06
 
 - Окно `MAILER_WINDOW` действует глобально (batch и spread), поддержка окна через полночь.
   Вне окна воркер спит до открытия. ADR-013.
+
+## Done (iter 020)
+
+- Переименование домена: moder.apitly.ru -> gate.apitly.ru (.env PMA_ABSOLUTE_URI, README, API.md).
+  Caddy-конфиг вне папки: готовый deploy/gate.apitly.ru.caddy (установка — вручную).
+- UI: статус и тип выводятся сырой строкой из БД (без переименования), цвет бейджа сохранён (осн. UI + SPA).
+- title и reason — необязательные поля API (str_opt).
+- Теги: единый источник — колонки tag1..tag3. payload.tags больше не пишется/читается; бэкфилл 105/105
+  (0 расхождений), payload очищен от tags. Рендер списка/карточки/статов/SPA — из колонок. API отдаёт tags[].
+- Светлая тема: кнопка ◐ в шапке, data-theme=light, localStorage, без мигания (inline script в head).
+- Редактирование любого поля модером: GET /item/{id}/edit + POST /item/{id}/update (все колонки + payload JSON,
+  без лишней валидации). Кнопка ✎ в карточке.
+- Фильтр по датам создания: date_from/date_to (UI-форма + API), по created_at в поясе модератора.
 
 ## In progress
 

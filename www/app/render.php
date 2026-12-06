@@ -23,15 +23,11 @@ function p_list(array $p, string $k): array
  */
 
 /**
- * Строка с тегами (payload.tags) — только отображение, без фильтрации.
+ * Строка с тегами (tag1..tag3 из БД) — только отображение, без фильтрации.
  * Формат тегов свободный: показываем как есть.
  */
-function render_tags_line(array $p): string
+function render_tags_line(array $tags): string
 {
-    $tags = $p['tags'] ?? null;
-    if (!is_array($tags) || $tags === []) {
-        return '';
-    }
     $chips = '';
     foreach ($tags as $t) {
         if (!is_string($t) || trim($t) === '') { continue; }
@@ -41,9 +37,9 @@ function render_tags_line(array $p): string
     return '<div class="tags-line">' . $chips . '</div>';
 }
 
-function render_payload(string $type, array $p): string
+function render_payload(string $type, array $p, array $tags = []): string
 {
-    return render_tags_line($p) . match ($type) {
+    return render_tags_line($tags) . match ($type) {
         'email' => render_email($p),
         'article' => render_article($p),
         'site_change' => render_site_change($p),

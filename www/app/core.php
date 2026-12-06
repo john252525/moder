@@ -142,6 +142,18 @@ function uuid4(): string
     return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($b), 4));
 }
 
+function str_opt(array $d, string $k, int $max = 0): string
+{
+    if (!isset($d[$k]) || !is_string($d[$k])) {
+        return '';
+    }
+    $v = trim($d[$k]);
+    if ($max > 0 && mb_strlen($v) > $max) {
+        throw new ApiError(422, 'validation', "Field '{$k}' exceeds {$max} chars");
+    }
+    return $v;
+}
+
 function str_req(array $d, string $k, int $max = 0): string
 {
     if (!isset($d[$k]) || !is_string($d[$k]) || trim($d[$k]) === '') {
@@ -191,6 +203,10 @@ function item_to_array(array $r, bool $withPayload = true): array
         'applied_at' => $r['applied_at'],
         'apply_error' => $r['apply_error'],
         'apply_attempts' => (int)$r['apply_attempts'],
+        'tags' => array_values(array_filter(
+            [$r['tag1'] ?? null, $r['tag2'] ?? null, $r['tag3'] ?? null],
+            static fn($x): bool => $x !== null && $x !== ''
+        )),
         'scheduled_at' => $r['scheduled_at'] ?? null,            // UTC как в БД
         'scheduled_at_local' => dt_local_iso($r['scheduled_at'] ?? null),
         'created_at' => $r['created_at'],
@@ -288,6 +304,17 @@ function build_filters(array $q, string $role): array
         } elseif ($schedule === 'asap') {
             $w[] = "scheduled_at IS NULL";
         }
+    }
+    // --- фильтр по дате создания (created_at) ---
+    $dateFrom = isset($q['date_from']) ? trim((string)$q['date_from']) : '';
+    $dateTo   = isset($q['date_to']) ? trim((string)$q['date_to']) : '';
+    if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
+        $u = (new DateTimeImmutable($dateFrom . ' 00:00:00', moder_tz()))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        $w[] = 'created_at >= ?'; $a[] = $u;
+    }
+    if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
+        $u = (new DateTimeImmutable($dateTo . ' 23:59:59', moder_tz()))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        $w[] = 'created_at <= ?'; $a[] = $u;
     }
     if (isset($q['q']) && trim((string)$q['q']) !== '') {
         $w[] = '(title LIKE ? OR reason LIKE ? OR project LIKE ? OR agent_name LIKE ?)';

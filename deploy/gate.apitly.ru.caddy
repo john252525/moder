@@ -1,0 +1,35 @@
+# moder — Docker stack (php-fpm 8.5 + mysql 9.4 + nginx + phpMyAdmin)
+# Проект: /opt/moder (nginx 127.0.0.1:39010, phpMyAdmin 127.0.0.1:39011)
+
+gate.apitly.ru {
+	encode gzip zstd
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	redir /phpmyadmin /phpmyadmin/ 301
+	handle_path /phpmyadmin/* {
+		reverse_proxy 127.0.0.1:39011 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:39010 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	log {
+		output file /var/log/caddy/caddy-moder.log {
+			roll_size 20mb
+			roll_keep 5
+		}
+		format json
+	}
+}

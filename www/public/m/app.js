@@ -73,16 +73,13 @@ const STATUS_LABEL = {
   sent: 'Отправлено ранее',
 };
 
-const TYPE_LABEL = {
-  email: 'Письмо', article: 'Статья', site_change: 'Сайт', ad: 'Реклама', other: 'Другое',
-};
 
 const TYPE_ICON = {
   email: '✉️', article: '📄', site_change: '🛠', ad: '📣', other: '◆',
 };
 
 function badge(st) {
-  return `<span class="badge b-${esc(st)}">${esc(STATUS_LABEL[st] || st)}</span>`;
+  return `<span class="badge b-${esc(st)}">${esc(st)}</span>`;
 }
 
 function fmtSched(it) {
@@ -103,7 +100,7 @@ function fmtSched(it) {
 
 function tagsFor(it) {
   const out = [];
-  out.push(`<span class="tag">${esc(TYPE_LABEL[it.type] || it.type)}</span>`);
+  out.push(`<span class="tag">${esc(it.type)}</span>`);
   out.push(fmtSched(it));
   return out.join('');
 }
@@ -289,7 +286,7 @@ function renderPayload(type, p) {
 function railItemHtml(it) {
   const active = it.id === state.currentId ? ' active' : '';
   const icon = TYPE_ICON[it.type] || '◆';
-  const label = it.project || TYPE_LABEL[it.type] || '';
+  const label = it.project || it.type || '';
   return `<button class="rail-item${active}" data-id="${esc(it.id)}" title="${esc(it.title)}">
     <span class="ri-icon">${icon}</span>
     <span class="ri-label">${esc(label)}</span>
@@ -328,7 +325,7 @@ async function openItem(id, push = true) {
 
 function renderDetail(it) {
   const p = it.payload || {};
-  els.topTitle.textContent = TYPE_LABEL[it.type] || it.type;
+  els.topTitle.textContent = it.type;
   const evs = (it.events || []).map(ev =>
     `<li style="padding:5px 0;border-bottom:1px solid #1e232d"><span class="muted small">${esc(ev.created_at)}</span> · <b>${esc(ev.actor)}</b> — ${esc(ev.action)}${ev.comment ? `<div class="muted small" style="white-space:pre-wrap;margin-top:2px">${esc(ev.comment)}</div>` : ''}</li>`
   ).join('');
@@ -338,7 +335,7 @@ function renderDetail(it) {
   html += `<div class="title-lg">${esc(it.title)}</div>`;
   html += `<div class="meta-chips">${tagsFor(it)}</div>`;
   html += `<div class="reason"><b>Зачем:</b> ${esc(it.reason)}</div>`;
-  const tags = Array.isArray(p.tags) ? p.tags.filter(t => typeof t === 'string' && t.trim()) : [];
+  const tags = Array.isArray(it.tags) ? it.tags.filter(t => typeof t === 'string' && t.trim()) : [];
   if (tags.length) {
     html += `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">` +
       tags.map(t => `<span style="font-size:12px;background:#1b2130;border:1px solid var(--br);color:#cfd6e0;padding:3px 9px;border-radius:999px;max-width:100%;overflow:hidden;text-overflow:ellipsis">${esc(t)}</span>`).join('') +

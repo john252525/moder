@@ -1,8 +1,8 @@
 # moder — стек: PHP 8.5 (FPM) + MySQL 9.4 + phpMyAdmin 5.2 + nginx (Caddy спереди)
 
 ## Что снаружи
-- Caddy (системный, порты 80/443) проксирует `https://moder.example.com/` → nginx:39010
-  и `https://moder.example.com/phpmyadmin/` → phpMyAdmin:39011
+- Caddy (системный, порты 80/443) проксирует `https://gate.apitly.ru/` → nginx:39010
+  и `https://gate.apitly.ru/phpmyadmin/` → phpMyAdmin:39011
 - Прямо на хосте: `127.0.0.1:39010` (app) и `127.0.0.1:39011` (phpMyAdmin) — только localhost.
 - MySQL снаружи недоступен, только внутри docker-сети `moder_net`.
 
@@ -35,11 +35,12 @@
 - пользователь: `MYSQL_USER` / `MYSQL_PASSWORD`
 - БД: `MYSQL_DATABASE` (moder)
 
-phpMyAdmin: https://moder.example.com/phpmyadmin/ — логин root или moder.
+phpMyAdmin: https://gate.apitly.ru/phpmyadmin/ — логин root или moder.
 
 ## Автозапуск
 Все контейнеры с `restart: unless-stopped` — поднимутся после `systemctl restart docker`.
-Системный Caddy конфиг: `/etc/caddy/sites/moder.example.com.caddy`.
+Системный Caddy конфиг: `/etc/caddy/sites/gate.apitly.ru.caddy`.
+Готовый файл лежит в `deploy/gate.apitly.ru.caddy` (установить в `/etc/caddy/sites/` и перезагрузить Caddy).
 
 ## Пересборка PHP
 Если меняли `php/Dockerfile` или `php/php.ini`:
@@ -50,11 +51,11 @@ phpMyAdmin: https://moder.example.com/phpmyadmin/ — логин root или mod
 
 В этом же стеке живёт сервис модерации (`www/app/`).
 
-- UI модера: `https://moder.example.com/` (логин по `MODER_TOKEN_MODER`)
-- API для агентов: `https://moder.example.com/api/queue` (Bearer `MODER_TOKEN_AGENT`)
+- UI модера: `https://gate.apitly.ru/` (логин по `MODER_TOKEN_MODER`)
+- API для агентов: `https://gate.apitly.ru/api/queue` (Bearer `MODER_TOKEN_AGENT`)
 - Воркер devops: `www/bin/devops-worker.sh` (Bearer `MODER_TOKEN_DEVOPS`)
 - Документация: `www/app/API.md`
-- Healthcheck: `https://moder.example.com/health`
+- Healthcheck: `https://gate.apitly.ru/health`
 
 Схема: одна таблица `moderation_queue` с полиморфным `payload JSONB`,
 идемпотентностью и жизненным циклом:

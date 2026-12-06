@@ -90,6 +90,10 @@ function ui_handle(string $method, string $path, array $query, array $post): nev
             http_response_code(400);
             echo layout('Неверный id', '<div class="card" style="max-width:520px;margin:60px auto"><h1>Неверный id</h1><p class="muted">Ожидается UUID, получено: <code>' . e($m[1]) . '</code></p><p><a href="/">← К очереди</a></p></div>');
             exit;
+        case preg_match('#^/item/([0-9a-f-]{36})/edit$#', $path, $m) && $method === 'GET':
+            echo ui_edit($m[1]); exit;
+        case preg_match('#^/item/([0-9a-f-]{36})/update$#', $path, $m) && $method === 'POST':
+            ui_update($m[1], $post); exit;
         case preg_match('#^/item/([0-9a-f-]{36})/(approve|reject|revoke|mark)$#', $path, $m) && $method === 'POST':
             ui_action($m[1], $m[2], $post); exit;
         case $path === '/bulk' && $method === 'POST':
@@ -283,6 +287,8 @@ function ui_list(array $q): string
     $fAgent = (string)($q['agent_name'] ?? '');
     $fQ = (string)($q['q'] ?? '');
     $fSched = (string)($q['schedule'] ?? 'today');
+    $fDateFrom = (string)($q['date_from'] ?? '');
+    $fDateTo = (string)($q['date_to'] ?? '');
 
     $projects = db()->query('SELECT DISTINCT project FROM moderation_queue ORDER BY project')->fetchAll(PDO::FETCH_COLUMN);
     $agents = db()->query('SELECT DISTINCT agent_name FROM moderation_queue ORDER BY agent_name')->fetchAll(PDO::FETCH_COLUMN);
@@ -315,7 +321,7 @@ function ui_list(array $q): string
     $rowsHtml = '';
     foreach ($rows as $r) {
         $id = (string)$r['id'];
-        $tl = cfg('type_labels')[$r['type']] ?? $r['type'];
+        $tl = $r['type'];
         $badge = status_badge($r['status']);
         $canReview = $r['status'] === 'pending';
 
@@ -363,16 +369,14 @@ function ui_list(array $q): string
         $pl = json_decode((string)$r['payload'], true);
         if (!is_array($pl)) { $pl = []; }
         $tagsVal = '';
-        if (isset($pl['tags']) && is_array($pl['tags'])) {
-            $parts = [];
-            foreach ($pl['tags'] as $t) {
-                if (is_string($t) && trim($t) !== '') {
-                    $parts[] = '<span class="tagchip" title="' . e($t) . '">' . e($t) . '</span>';
-                }
+        $parts = [];
+        foreach ([($r['tag1'] ?? null), ($r['tag2'] ?? null), ($r['tag3'] ?? null)] as $t) {
+            if (is_string($t) && trim($t) !== '') {
+                $parts[] = '<span class="tagchip" title="' . e($t) . '">' . e($t) . '</span>';
             }
-            if ($parts !== []) {
-                $tagsVal = '<span class="taglist">' . implode('', $parts) . '</span>';
-            }
+        }
+        if ($parts !== []) {
+            $tagsVal = '<span class="taglist">' . implode('', $parts) . '</span>';
         }
         $fromVal = isset($pl['from']) && is_string($pl['from']) ? $pl['from'] : '';
         $toVal = '';
@@ -465,6 +469,8 @@ BULK;
   <select name="type">{$typeOptsHtml}</select>
   <select name="agent_name">{$agentOptsHtml}</select>
   <select name="schedule">{$schedOptsHtml}</select>
+  <input type="date" name="date_from" value="{$fDateFrom}" title="Создано с">
+  <input type="date" name="date_to" value="{$fDateTo}" title="Создано по">
   <button type="submit">Фильтр</button>
   <a class="btn-ghost" href="/">Сброс</a>
 </form>
@@ -525,18 +531,19 @@ function sched_cell(?string $scheduledUtc, string $status): string
 
 function status_badge(string $s): string
 {
-    $map = [
-        'pending' => ['На модерации', 'b-pending'],
-        'approved' => ['Одобрено', 'b-approved'],
-        'sending' => ['Отправляется', 'b-approved'],
-        'applied' => ['Применено', 'b-applied'],
-        'rejected' => ['Отклонено', 'b-rejected'],
-        'failed' => ['Ошибка', 'b-failed'],
-        'expired' => ['Просрочено', 'b-failed'],
-        'sent' => ['Отправлено ранее', 'b-sent'],
+    // Выводим статус как есть из БД (без переименования), только цвет по классу.
+    $cls = [
+        'pending' => 'b-pending',
+        'approved' => 'b-approved',
+        'sending' => 'b-approved',
+        'applied' => 'b-applied',
+        'rejected' => 'b-rejected',
+        'failed' => 'b-failed',
+        'expired' => 'b-failed',
+        'sent' => 'b-sent',
     ];
-    [$t, $c] = $map[$s] ?? [$s, 'b-pending'];
-    return '<span class="badge ' . $c . '">' . e($t) . '</span>';
+    $c = $cls[$s] ?? 'b-pending';
+    return '<span class="badge ' . $c . '">' . e($s) . '</span>';
 }
 
 function ui_item(string $id): string
@@ -547,8 +554,12 @@ function ui_item(string $id): string
     $events->execute([$id]);
     $evs = $events->fetchAll();
 
-    $tl = cfg('type_labels')[$r['type']] ?? $r['type'];
-    $rendered = render_payload($r['type'], $payload);
+    $tl = $r['type'];
+    $rowTags = array_values(array_filter(
+        [$r['tag1'] ?? null, $r['tag2'] ?? null, $r['tag3'] ?? null],
+        static fn($x): bool => $x !== null && $x !== ''
+    ));
+    $rendered = render_payload($r['type'], $payload, $rowTags);
     $bodyPayloadJson = e(json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}');
 
     $evHtml = '';
@@ -624,7 +635,7 @@ HTML;
 HTML;
 
     $content = <<<HTML
-<p><a href="/">← К очереди</a></p>
+<p><a href="/">← К очереди</a> · <a href="/item/{$id}/edit">✎ Редактировать</a></p>
 <h1>{$ititle}</h1>
 <p class="reason"><b>Зачем:</b> {$ireason}</p>
 <div class="grid">
@@ -643,6 +654,104 @@ HTML;
 </div>
 HTML;
     return layout($r['title'], $content, true);
+}
+
+function ui_edit(string $id): string
+{
+    $r = fetch_item($id);
+    $payload = json_decode((string)$r['payload'], true);
+    $payloadJson = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
+
+    $f = static function (string $name, string $label, string $val, string $type = 'text', int $rows = 0): string {
+        $esc = e($val);
+        if ($rows > 0) {
+            return '<label class="ef"><span>' . e($label) . '</span><textarea name="' . e($name) . '" rows="' . $rows . '">' . $esc . '</textarea></label>';
+        }
+        return '<label class="ef"><span>' . e($label) . '</span><input type="' . e($type) . '" name="' . e($name) . '" value="' . $esc . '"></label>';
+    };
+
+    $statusOpts = '';
+    foreach (cfg('statuses') as $st) {
+        $sel = $st === $r['status'] ? ' selected' : '';
+        $statusOpts .= '<option value="' . e($st) . '"' . $sel . '>' . e($st) . '</option>';
+    }
+    $typeOpts = '';
+    foreach (cfg('types') as $t) {
+        $sel = $t === $r['type'] ? ' selected' : '';
+        $typeOpts .= '<option value="' . e($t) . '"' . $sel . '>' . e($t) . '</option>';
+    }
+
+    $form = ''
+        . '<form method="post" action="/item/' . e($id) . '/update" class="editform">'
+        . '<div class="egrid">'
+        . '<label class="ef"><span>type</span><select name="type">' . $typeOpts . '</select></label>'
+        . $f('project', 'project', (string)$r['project'])
+        . $f('agent_name', 'agent_name', (string)$r['agent_name'])
+        . $f('idempotency_key', 'idempotency_key', (string)$r['idempotency_key'])
+        . $f('title', 'title', (string)$r['title'])
+        . '<label class="ef"><span>status</span><select name="status">' . $statusOpts . '</select></label>'
+        . $f('scheduled_at', 'scheduled_at (UTC, пусто = asap)', (string)($r['scheduled_at'] ?? ''), 'text')
+        . $f('reviewed_by', 'reviewed_by', (string)($r['reviewed_by'] ?? ''))
+        . $f('tag1', 'tag1', (string)($r['tag1'] ?? ''))
+        . $f('tag2', 'tag2', (string)($r['tag2'] ?? ''))
+        . $f('tag3', 'tag3', (string)($r['tag3'] ?? ''))
+        . $f('apply_error', 'apply_error', (string)($r['apply_error'] ?? ''))
+        . $f('apply_attempts', 'apply_attempts', (string)(int)$r['apply_attempts'], 'number')
+        . '</div>'
+        . '<label class="ef"><span>reason</span><textarea name="reason" rows="3">' . e((string)$r['reason']) . '</textarea></label>'
+        . '<label class="ef"><span>payload (JSON)</span><textarea name="payload" rows="14" class="mono">' . e($payloadJson) . '</textarea></label>'
+        . '<div class="eact"><button type="submit" class="btn-ok">💾 Сохранить</button>'
+        . '<a class="btn-ghost" href="/item/' . e($id) . '">Отмена</a></div>'
+        . '</form>';
+
+    $content = '<p><a href="/item/' . e($id) . '">← К карточке</a></p><h1>Редактирование записи</h1>'
+        . '<p class="muted small">Прямое редактирование полей БД (как в phpMyAdmin). Без лишней валидации.</p>'
+        . $form;
+    return layout('Редактирование', $content, true);
+}
+
+function ui_update(string $id, array $post): void
+{
+    fetch_item($id); // 404 если нет
+
+    $payloadRaw = (string)($post['payload'] ?? '');
+    $payload = json_decode($payloadRaw, true);
+    if (!is_array($payload)) {
+        flash('payload: невалидный JSON — не сохранено');
+        header("Location: /item/$id/edit"); exit;
+    }
+    $payloadJson = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+
+    $sched = trim((string)($post['scheduled_at'] ?? ''));
+    $schedVal = $sched !== '' ? $sched : null;
+    $reviewedBy = trim((string)($post['reviewed_by'] ?? ''));
+
+    $sql = "UPDATE moderation_queue SET
+        type=?, project=?, agent_name=?, idempotency_key=?, title=?, reason=?,
+        status=?, scheduled_at=?, reviewed_by=?, tag1=?, tag2=?, tag3=?,
+        apply_error=?, apply_attempts=?, payload=?
+        WHERE id=?";
+    db()->prepare($sql)->execute([
+        trim((string)($post['type'] ?? 'other')),
+        trim((string)($post['project'] ?? '')),
+        trim((string)($post['agent_name'] ?? '')),
+        trim((string)($post['idempotency_key'] ?? '')),
+        (string)($post['title'] ?? ''),
+        (string)($post['reason'] ?? ''),
+        trim((string)($post['status'] ?? 'pending')),
+        $schedVal,
+        $reviewedBy !== '' ? $reviewedBy : null,
+        trim((string)($post['tag1'] ?? '')) !== '' ? trim((string)$post['tag1']) : null,
+        trim((string)($post['tag2'] ?? '')) !== '' ? trim((string)$post['tag2']) : null,
+        trim((string)($post['tag3'] ?? '')) !== '' ? trim((string)$post['tag3']) : null,
+        trim((string)($post['apply_error'] ?? '')) !== '' ? trim((string)$post['apply_error']) : null,
+        (int)($post['apply_attempts'] ?? 0),
+        $payloadJson,
+        $id,
+    ]);
+    log_event($id, 'moder-ui', 'edited', 'правка карточки вручную');
+    flash('Сохранено');
+    header("Location: /item/$id"); exit;
 }
 
 function ui_stats(): string
@@ -753,9 +862,13 @@ function ui_stats(): string
 
     // --- Теги (за период): первый namespace каждого тега ---
     $tagq = $pdo->prepare("
-        SELECT SUBSTRING_INDEX(t.tag, ':', 1) ns, COUNT(*) n, COUNT(DISTINCT q.id) docs
-          FROM moderation_queue q
-          JOIN JSON_TABLE(q.payload, '$.tags[*]' COLUMNS (tag VARCHAR(190) PATH '$')) t
+        SELECT SUBSTRING_INDEX(t.tag, ':', 1) ns, COUNT(*) n, COUNT(DISTINCT t.id) docs
+          FROM (
+            SELECT id, tag1 AS tag FROM moderation_queue WHERE tag1 IS NOT NULL
+            UNION ALL SELECT id, tag2 FROM moderation_queue WHERE tag2 IS NOT NULL
+            UNION ALL SELECT id, tag3 FROM moderation_queue WHERE tag3 IS NOT NULL
+          ) t
+          JOIN moderation_queue q ON q.id = t.id
          WHERE q.created_at >= ?
          GROUP BY ns ORDER BY docs DESC
     ");
@@ -968,8 +1081,30 @@ function layout(string $title, string $content, bool $wide = false): string
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{$title} — moder</title>
+<script>try{if(localStorage.getItem('moder-theme')==='light'){document.documentElement.setAttribute('data-theme','light');}}catch(e){}</script>
 <style>
 :root{--bg:#0f1115;--card:#171a21;--br:#262b36;--txt:#e6e6e6;--mut:#8b94a3;--acc:#7dd3fc;--ok:#4ade80;--no:#f87171;--wr:#fbbf24}
+[data-theme="light"]{--bg:#f4f6fa;--card:#ffffff;--br:#d7dde7;--txt:#1b2130;--mut:#5b6472;--acc:#0369a1;--ok:#15803d;--no:#b91c1c;--wr:#b45309}
+[data-theme="light"] body{background:var(--bg);color:var(--txt)}
+[data-theme="light"] .tbl tr.row:hover{background:#eef2f8}
+[data-theme="light"] .filters input,[data-theme="light"] .filters select,[data-theme="light"] .act input,[data-theme="light"] .act textarea,[data-theme="light"] .bb-right input[type=text]{background:#fff;color:var(--txt);border-color:var(--br)}
+[data-theme="light"] code{background:#e9edf3;color:#1b2130}
+[data-theme="light"] pre.code,[data-theme="light"] pre.diff,[data-theme="light"] pre.mail-text{background:#f7f9fc;color:#1b2130;border-color:var(--br)}
+[data-theme="light"] .tag{background:#e0ecfb;color:#1d4ed8}
+[data-theme="light"] .tagchip{background:#e9edf3;color:#334155}
+[data-theme="light"] .btn-ghost{background:#e5eaf1;color:var(--txt)}
+[data-theme="light"] .editform{margin-top:10px}
+.egrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:10px}
+.ef{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;font-size:13px;color:var(--mut)}
+.ef span{font-weight:600}
+.ef input,.ef select,.ef textarea{background:#12151c;border:1px solid var(--br);color:var(--txt);border-radius:8px;padding:8px 10px;font:inherit;width:100%}
+.ef textarea.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+[data-theme="light"] .ef input,[data-theme="light"] .ef select,[data-theme="light"] .ef textarea{background:#fff;color:var(--txt)}
+.eact{display:flex;gap:10px;align-items:center;margin-top:6px}
+.modal-body{color:#1b2130}
+[data-theme="light"] .chip{background:#fff;color:var(--mut)}
+[data-theme="light"] .chip b{color:var(--txt)}
+[data-theme="light"] .modal-x:hover{background:#e5eaf1}
 *{box-sizing:border-box}
 body{font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--txt);margin:0;padding:24px}
 a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
@@ -1122,12 +1257,20 @@ button:hover{filter:brightness(1.1)}
 <div class="container {$w}">
   <header style="display:flex;align-items:center;gap:16px;margin-bottom:20px">
     <a href="/" style="font-weight:700;font-size:19px;color:var(--txt)">◆ moder</a>
-    <span class="muted">очередь премодерации</span><span style="flex:1"></span><a href="/logout" class="muted" style="font-size:13px">выйти</a>
+    <span class="muted">очередь премодерации</span><span style="flex:1"></span>
+    <button type="button" id="themeToggle" class="btn-ghost" title="Светлая/тёмная тема" style="padding:6px 10px;font-size:13px" onclick="toggleTheme()">◐ тема</button>
+    <a href="/logout" class="muted" style="font-size:13px">выйти</a>
   </header>
   {$content}
 </div>
 
 <script>
+function toggleTheme(){
+  var r=document.documentElement;
+  var light=r.getAttribute('data-theme')==='light';
+  if(light){ r.removeAttribute('data-theme'); try{localStorage.setItem('moder-theme','dark');}catch(e){} }
+  else { r.setAttribute('data-theme','light'); try{localStorage.setItem('moder-theme','light');}catch(e){} }
+}
 function toggleAll(cb){
   document.querySelectorAll('#rows input.rowcb').forEach(function(x){ x.checked = cb.checked; });
   updateBulk();
