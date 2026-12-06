@@ -44,6 +44,12 @@ Last updated: 2026-12-05
 - Ручная пометка не-email: `POST /api/queue/{id}/mark {outcome,comment}` (moder/ops, только approved и type!=email) + кнопки в карточке UI; фильтр `?status=manual`.
 - Бэкфилл реальных текстов 5 телег от 2026-12-03 (добавлена приписка про API, отправленная вручную).
 
+## Done (iter 018)
+
+- Лимит на каждый from-ящик: `MAILER_DAILY_LIMIT_PER_FROM` (0=без лимита) поверх общего daily_limit.
+  state.sent_by_from, sendable_froms; claim принимает `from:[...]`; release (sending->approved, attempt-1)
+  для случая, когда ящик исчерпал бюджет в середине батча. env в compose/.env.example.
+
 ## In progress
 
 - (пусто)

@@ -45,6 +45,7 @@ function mailer_status(): array
         'dry_run' => getenv('MAILER_DRY_RUN') === '1',
         'mode' => getenv('MAILER_MODE') ?: 'batch',
         'daily_limit' => (int)(getenv('MAILER_DAILY_LIMIT') ?: 0),
+        'daily_limit_per_from' => (int)(getenv('MAILER_DAILY_LIMIT_PER_FROM') ?: 0),
         'batch_size' => (int)(getenv('MAILER_BATCH_SIZE') ?: 0),
         'window' => getenv('MAILER_WINDOW') ?: '',
         'tz' => getenv('MAILER_TZ') ?: '',

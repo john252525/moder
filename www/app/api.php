@@ -287,6 +287,19 @@ function api_handle(string $method, string $path, array $query): never
             $typeSql .= ' AND project = ?';
             $args[] = $project;
         }
+        // Опционально: только определённые from-адреса (per-mailbox бюджет у mailer).
+        $rawFrom = $d['from'] ?? null;
+        if (is_array($rawFrom) && $rawFrom !== []) {
+            $fromList = [];
+            foreach ($rawFrom as $f) {
+                if (is_string($f) && trim($f) !== '') { $fromList[] = strtolower(trim($f)); }
+            }
+            if ($fromList !== []) {
+                $ph = implode(',', array_fill(0, count($fromList), '?'));
+                $typeSql .= " AND LOWER(JSON_UNQUOTE(JSON_EXTRACT(payload, '\$.from'))) IN ($ph)";
+                $args = array_merge($args, $fromList);
+            }
+        }
 
         $claimed = [];
         $pdo->beginTransaction();
@@ -366,6 +379,27 @@ function api_handle(string $method, string $path, array $query): never
         json_out(['id' => $m[1], 'status' => $newStatus, 'terminal' => $terminal]);
     }
 
+    // --- POST /api/devops/{id}/release : вернуть в очередь без сжигания попытки ---
+    // Используется воркером, когда письмо захвачено, но решено НЕ отправлять сейчас
+    // (например, исчерпан per-from бюджет). Письмо не уходило — возвращаем в approved.
+    if (preg_match('#^/api/devops/([0-9a-f-]{36})/release$#', $path, $m) && $method === 'POST') {
+        $role = require_role('devops');
+        $d = json_body();
+        $comment = isset($d['comment']) && is_string($d['comment']) ? trim($d['comment']) : null;
+        $st = db()->prepare(
+            "UPDATE moderation_queue
+                SET status='approved', claimed_at=NULL,
+                    apply_attempts = GREATEST(0, apply_attempts - 1)
+              WHERE id=? AND status='sending'"
+        );
+        $st->execute([$m[1]]);
+        if ($st->rowCount() === 0) {
+            throw new ApiError(409, 'conflict', 'Nothing to release (not in sending)');
+        }
+        log_event($m[1], $role, 'released', $comment);
+        json_out(['id' => $m[1], 'status' => 'approved']);
+    }
+
     // Внятный фолбэк: агенты не должны гадать, что не так.
     $known = [
         'POST   /api/queue',
@@ -378,6 +412,7 @@ function api_handle(string $method, string $path, array $query): never
         'POST   /api/devops/claim',
         'POST   /api/devops/{uuid}/applied',
         'POST   /api/devops/{uuid}/failed',
+        'POST   /api/devops/{uuid}/release',
     ];
     throw new ApiError(404, 'not_found',
         "Unknown endpoint: {$method} {$path}. Known endpoints: " . implode(' | ', $known));

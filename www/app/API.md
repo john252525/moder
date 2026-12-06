@@ -51,11 +51,12 @@ Base URL: `https://moder.example.com` (или http://127.0.0.1:39010 локал�
 
 ## 5. Воркер (devops)
 
-    POST /api/devops/claim            { "limit": 10, "types":["email"] }
+    POST /api/devops/claim            { "limit": 10, "types":["email"], "from":["a@x","b@y"] }
         -> { items:[...], count }   // берёт approved, атомарно переводит в sending
                                            (CAS approved->sending, без гонок между воркерами)
     POST /api/devops/{id}/applied     { "comment": "..." }   -> applied   (sending->applied; повтор идемпотентен, noop)
     POST /api/devops/{id}/failed      { "error": "..." }     -> approved (если попыток меньше N) или failed (после N попыток)
+    POST /api/devops/{id}/release     { "comment": "..." }   -> approved (sending->approved, attempt откатывается; письмо НЕ отправлялось)
 
 Ручная отметка результата для не-email (например Telegram, отправленный руками):
     POST /api/queue/{id}/mark  { "outcome": "applied"|"failed", "comment": "..." }

@@ -56,6 +56,7 @@ CFG = {
     "poll_interval": env_int("MAILER_POLL_INTERVAL", 60),
     "batch_size": env_int("MAILER_BATCH_SIZE", 5),
     "daily_limit": env_int("MAILER_DAILY_LIMIT", 5),
+    "daily_limit_per_from": env_int("MAILER_DAILY_LIMIT_PER_FROM", 0),  # 0 = без лимита на ящик
     "mode": env("MAILER_MODE", "batch").lower(),          # batch | spread
     "window": env("MAILER_WINDOW", "09:00-18:00"),          # для spread
     "tz": env("MAILER_TZ", "Europe/Moscow"),
@@ -170,9 +171,17 @@ def api(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str,
         raise RuntimeError(f"network error on {method} {path}: {exc}") from exc
 
 
-def claim_emails(limit: int) -> list[dict[str, Any]]:
-    res = api("POST", "/api/devops/claim", {"types": ["email"], "limit": limit})
+def claim_emails(limit: int, froms: list[str] | None = None) -> list[dict[str, Any]]:
+    body: dict[str, Any] = {"types": ["email"], "limit": limit}
+    if froms:
+        body["from"] = froms
+    res = api("POST", "/api/devops/claim", body)
     return list(res.get("items") or [])
+
+
+def release_item(item_id: str, comment: str) -> None:
+    """Вернуть захваченное письмо в очередь, не отправляя (attempt откатывается)."""
+    api("POST", f"/api/devops/{item_id}/release", {"comment": comment})
 
 
 def peek_emails(limit: int) -> list[dict[str, Any]]:
@@ -309,13 +318,37 @@ def today(tz_name: str) -> str:
     return datetime.now(ZoneInfo(tz_name)).date().isoformat()
 
 
-def budget_left(state: dict[str, Any]) -> int:
+def _rollover(state: dict[str, Any]) -> None:
+    """Сброс дневных счётчиков при смене суток (по CFG tz)."""
     day = today(CFG["tz"])
     if state.get("day") != day:
         state["day"] = day
         state["sent_today"] = 0
+        state["sent_by_from"] = {}
         save_state(state)
+    if not isinstance(state.get("sent_by_from"), dict):
+        state["sent_by_from"] = {}
+
+
+def budget_left(state: dict[str, Any]) -> int:
+    _rollover(state)
     return max(0, CFG["daily_limit"] - int(state.get("sent_today", 0)))
+
+
+def from_budget_left(state: dict[str, Any], sender: str) -> int:
+    per = CFG["daily_limit_per_from"]
+    if per <= 0:
+        return 10 ** 9  # без лимита на ящик
+    _rollover(state)
+    used = int(state.get("sent_by_from", {}).get(sender.lower(), 0))
+    return max(0, per - used)
+
+
+def sendable_froms(state: dict[str, Any]) -> list[str]:
+    """from-адреса, у которых ещё есть бюджет на сегодня (для передачи в claim)."""
+    if CFG["daily_limit_per_from"] <= 0:
+        return []  # без фильтра — берём любые
+    return [a for a in ACCOUNTS if from_budget_left(state, a) > 0]
 
 
 def parse_window(raw: str) -> tuple[int, int]:
@@ -382,6 +415,11 @@ def run_once(state: dict[str, Any]) -> int:
     if CFG["mode"] == "spread":
         limit = min(limit, 1)  # в spread-режиме по одному
 
+    allowed_froms = sendable_froms(state)
+    if CFG["daily_limit_per_from"] > 0 and not allowed_froms:
+        log(f"per-from daily limit reached ({CFG['daily_limit_per_from']}), sleeping", "info")
+        return 0
+
     if CFG["dry_run"]:
         items = peek_emails(limit)
         if not items:
@@ -394,7 +432,7 @@ def run_once(state: dict[str, Any]) -> int:
                 f"to={payload.get('to')} subj={str(payload.get('subject') or '')[:60]!r}", "info")
         return 0
 
-    items = claim_emails(limit)
+    items = claim_emails(limit, allowed_froms)
     if not items:
         log("no approved emails in queue, idling", "info")
         return 0
@@ -402,14 +440,30 @@ def run_once(state: dict[str, Any]) -> int:
     log(f"claimed {len(items)} email(s)")
     sent = 0
     for item in items:
-        ok = process_item(item)
         item_id = str(item.get("id"))
+        # per-from бюджет: если ящик исчерпал дневной лимит — отпускаем, не отправляя.
+        sender = str((item.get("payload") or {}).get("from") or "").strip().lower()
+        if CFG["daily_limit_per_from"] > 0 and sender and from_budget_left(state, sender) <= 0:
+            try:
+                release_item(item_id, f"per-from daily limit reached for {sender}")
+                log(f"released {item_id}: per-from limit for {sender}", "info")
+            except RuntimeError as exc:
+                log(f"cannot release {item_id}: {exc}", "error")
+            continue
+
+        ok = process_item(item)
         if ok:
             try:
                 mark_applied(item_id, "sent by mailer")
                 state["sent_today"] = int(state.get("sent_today", 0)) + 1
+                byf = state.get("sent_by_from")
+                if not isinstance(byf, dict):
+                    byf = {}
+                byf[sender] = int(byf.get(sender, 0)) + 1
+                state["sent_by_from"] = byf
                 save_state(state)
-                log(f"sent {item_id}; sent_today={state['sent_today']}/{CFG['daily_limit']}", "info")
+                log(f"sent {item_id} from={sender}; sent_today={state['sent_today']}/{CFG['daily_limit']} "
+                    f"from={byf[sender]}/{CFG['daily_limit_per_from'] or 'inf'}", "info")
                 sent += 1
             except RuntimeError as exc:
                 log(f"cannot mark applied {item_id}: {exc}", "error")
