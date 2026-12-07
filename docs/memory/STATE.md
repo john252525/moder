@@ -68,6 +68,36 @@ Last updated: 2026-12-06 (iter 020)
   без лишней валидации). Кнопка ✎ в карточке.
 - Фильтр по датам создания: date_from/date_to (UI-форма + API), по created_at в поясе модератора.
 
+## Migration to new server (2026-12-07, IN PROGRESS)
+
+Цель: перенести moder → новый сервер 109.172.6.35 в `/opt/gate.apitly.ru` (старый `/opt/moder` остаётся рабочим до переключения).
+
+**Сделано на новом сервере (109.172.6.35, hostname pixinvent, Ubuntu 22.04, aarch64, LXC):**
+- Установлены: git, docker-ce 29.10.1 + compose v5.8.1, caddy 2.11.9.
+- Код залит в `/opt/gate.apitly.ru` (tar-поток, без .git/mysql/logs/backups).
+- `.env` перенесён (42 строки, chmod 600).
+- Docker переключён на storage-driver `vfs` (overlayfs в LXC не работает: permission denied на mount).
+
+**БЛОКЕР: Docker не запускает контейнеры на этом сервере.**
+- `/sys/fs/cgroup` смонтирован RO и "locked" на уровне LXC-хоста (`mount -o remount,rw` → write-protected).
+- runc: `error mounting "cgroup" ... permission denied` при создании контейнера.
+- `--cgroupns=host` не помог; попытка `docker run`/pull busybox подвесила I/O (vfs очень медленный, 1 CPU).
+- ПРИЧИНА: LXC-контейнер без прав на перемонтирование cgroup. Решается только на стороне LXC-хоста
+  (privileged/nesting=true + writable cgroup) ИЛИ переездом на полноценную VM/KVM.
+
+**Статус SSH:** во время pull сервер на время переставал отвечать на exec (I/O starvation), ping/22 живы.
+
+**Артефакты для переноса (НЕ в git, лежат на старом сервере):**
+- `.env` → `/opt/moder/backups/env.prod` (chmod 600)
+- дамп БД → `/opt/moder/backups/dump.sql` (258198 байт, 3 таблицы с данными, schema_version=4)
+- публичный архив (GUID) → `/opt/moder/www/public/d29ec24b-bf58-40f9-9a87-8be0ae4d0c13.zip`
+  URL: https://gate.apitly.ru/d29ec24b-bf58-40f9-9a87-8be0ae4d0c13.zip (УДАЛИТЬ после скачивания — содержит секреты).
+
+**Следующий шаг (в новой сессии на новом сервере):**
+1. Решить блокер cgroup (LXC nesting/privileged на хосте, либо KVM-VM).
+2. Альтернатива без Docker: запустить PHP+nginx+mysql как системные сервисы, или podman rootless.
+3. После запуска контейнеров: импортировать dump.sql, `docker compose up -d`, настроить Caddy (deploy/gate.apitly.ru.caddy уже в git), проверить /health, UI, PMA, mailer.
+
 ## In progress
 
 - (пусто)
