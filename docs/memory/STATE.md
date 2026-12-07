@@ -85,18 +85,39 @@ Last updated: 2026-12-06 (iter 020)
 - ПРИЧИНА: LXC-контейнер без прав на перемонтирование cgroup. Решается только на стороне LXC-хоста
   (privileged/nesting=true + writable cgroup) ИЛИ переездом на полноценную VM/KVM.
 
-**Статус SSH:** во время pull сервер на время переставал отвечать на exec (I/O starvation), ping/22 живы.
+**Статус SSH:** после ребута VM (2026-12-07 вечер) новый сервер снова доступен по SSH. docker/containerd не мешают.
 
-**Артефакты для переноса (НЕ в git, лежат на старом сервере):**
-- `.env` → `/opt/moder/backups/env.prod` (chmod 600)
-- дамп БД → `/opt/moder/backups/dump.sql` (258198 байт, 3 таблицы с данными, schema_version=4)
-- публичный архив (GUID) → `/opt/moder/www/public/d29ec24b-bf58-40f9-9a87-8be0ae4d0c13.zip`
-  URL: https://gate.apitly.ru/d29ec24b-bf58-40f9-9a87-8be0ae4d0c13.zip (УДАЛИТЬ после скачивания — содержит секреты).
+**Подтверждено после ребута:** Docker НЕ запускает контейнеры — `docker run hello-world` -> runc
+`error mounting "cgroup" ... permission denied` (cgroup read-only, LXC). vfs не помогает. ВЫВОД:
+на этом сервере деплой ТОЛЬКО нативный (nginx+php-fpm+mysql+caddy), без Docker.
 
-**Следующий шаг (в новой сессии на новом сервере):**
-1. Решить блокер cgroup (LXC nesting/privileged на хосте, либо KVM-VM).
-2. Альтернатива без Docker: запустить PHP+nginx+mysql как системные сервисы, или podman rootless.
-3. После запуска контейнеров: импортировать dump.sql, `docker compose up -d`, настроить Caddy (deploy/gate.apitly.ru.caddy уже в git), проверить /health, UI, PMA, mailer.
+**Разделение доменов (2026-12-07):**
+- Старый сервер (этот, /opt/moder): возвращён `moder.apitly.ru` (Caddy-конфиг восстановлен из /root/moder...bak,
+  gate-конфиг убран с него, PMA_ABSOLUTE_URI=moder.apitly.ru, phpmyadmin пересоздан). /health=200, PMA=200.
+- Публичный guid.zip УДАЛЁН с этого сервера (секреты), .env/dump оставлены в backups/ для истории.
+- Новый сервер 109.172.6.35: A-запись gate.apitly.ru указывает сюда (DNS расходится). Архив
+  /opt/gate.apitly.ru/d29ec24b-...zip лежит и ждёт распаковки.
+
+**План на новом сервере (нативно):**
+- nginx + php-fpm (>=8.1, код использует never/match) + mysql-server 8.0 (дамп с 9.4 совместим:
+  utf8mb4_unicode_ci, без 9.x-конструкций) + caddy (уже стоит).
+- python3 для mailer/imapcheck (systemd или cron).
+- Импорт dump.sql, .env в /opt/gate.apitly.ru/.env (chmod 600), nginx root -> www/public, caddy -> nginx.
+- Проверить снаружи https://gate.apitly.ru/health (ok), / (401), логин, /stats, /mailer (ops).
+
+**Артефакты:**
+- Архив с секретами (`.env` + `dump.sql`) скачан НА НОВЫЙ сервер: `/opt/gate.apitly.ru/d29ec24b-bf58-40f9-9a87-8be0ae4d0c13.zip` (ещё НЕ распакован).
+- На старом сервере копии для истории: `/opt/moder/backups/env.prod`, `/opt/moder/backups/dump.sql`.
+- Публичный URL zip со старого сервера удалён (уже не нужен).
+- Дамп: 258198 байт, 3 таблицы (moderation_queue/events/schema_meta), schema_version=4, MySQL 9.4, utf8mb4_unicode_ci.
+
+**Следующий шаг (новая сессия ПРЯМО на новом сервере 109.172.6.35):**
+1. Docker НЕ использовать (cgroup read-only). Раскатать нативно: nginx + php-fpm(>=8.1) + mysql-server 8.0 + python3.
+2. Распаковать архив, .env -> /opt/gate.apitly.ru/.env (chmod 600), импортировать dump.sql в MySQL.
+3. nginx root -> /opt/gate.apitly.ru/www/public (index.php). Caddy (уже установлен) -> reverse_proxy 127.0.0.1:<nginx_port>.
+   Конфиг домена: deploy/gate.apitly.ru.caddy (в git).
+4. mailer/imapcheck — как systemd-сервисы или cron (python3, stdlib, без зависимостей).
+5. Старый сервер продолжает отдавать moder.apitly.ru — новый переключим на gate.apitly.ru после проверки.
 
 ## In progress
 
