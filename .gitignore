@@ -39,3 +39,9 @@ backups/
 __pycache__/
 *.pyc
 *.pyo
+
+# --- native deploy (LXC) ---
+dump.sql
+state/
+php-fpm.env
+*.pid

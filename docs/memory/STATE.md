@@ -1,6 +1,6 @@
 # Current state
 
-Last updated: 2026-12-06 (iter 020)
+Last updated: 2026-12-08 (native migration to gate.apitly.ru DONE)
 
 > Единственное место, где написано «где мы сейчас». Не дублируй в PROJECT.md.
 
@@ -68,56 +68,32 @@ Last updated: 2026-12-06 (iter 020)
   без лишней валидации). Кнопка ✎ в карточке.
 - Фильтр по датам создания: date_from/date_to (UI-форма + API), по created_at в поясе модератора.
 
-## Migration to new server (2026-12-07, IN PROGRESS)
+## Migration to new server (2026-12-08, DONE)
 
-Цель: перенести moder → новый сервер 109.172.6.35 в `/opt/gate.apitly.ru` (старый `/opt/moder` остаётся рабочим до переключения).
+Перенос moder → новый сервер 109.172.6.35 (`/opt/gate.apitly.ru`) **завершён нативно** (без Docker:
+в LXC cgroup read-only, runc не может монтировать cgroup — подтверждено, Docker не используем).
 
-**Сделано на новом сервере (109.172.6.35, hostname pixinvent, Ubuntu 22.04, aarch64, LXC):**
-- Установлены: git, docker-ce 29.10.1 + compose v5.8.1, caddy 2.11.9.
-- Код залит в `/opt/gate.apitly.ru` (tar-поток, без .git/mysql/logs/backups).
-- `.env` перенесён (42 строки, chmod 600).
-- Docker переключён на storage-driver `vfs` (overlayfs в LXC не работает: permission denied на mount).
+**Итог на новом сервере (109.172.6.35, pixinvent, Ubuntu 22.04, aarch64, LXC):**
+- Секреты: `.env` (chmod 600) и `dump.sql` (chmod 600) распакованы в `/opt/gate.apitly.ru`, zip удалён.
+- Пакеты: nginx 1.18, php-fpm 8.1 (pdo_mysql/mysqli/mbstring/curl/xml/zip/gd/intl/bcmath/opcache), mysql-server 8.0.46, python3 3.10, caddy 2.11.9, pm2 (node 12/npm 8).
+- БД: дамп (schema_version=4, 3 таблицы, 105 записей) импортирован в MySQL 8.0; создан пользователь `moder`@localhost.
+- php-fpm: env из `.env` проброшен через systemd drop-in `EnvironmentFile=/opt/gate.apitly.ru/php-fpm.env` + `clear_env=no` в пуле.
+- nginx: слушает 127.0.0.1:39010, root `www/public`, fastcgi на unix-сокет php8.1-fpm; запущен под pm2 (`deploy/nginx-native/`).
+- Caddy: `/etc/caddy/Caddyfile` = `deploy/gate.apitly.ru.caddy` (reverse_proxy → 39010; блок /phpmyadmin/ оставлен, PMA нативно не поднят). Под systemd, TLS Let's Encrypt.
+- mailer + imapcheck (python3, stdlib): под pm2 (`gate-mailer`, `gate-imapcheck`) через `deploy/run_with_env.py` (парсит `.env`). Состояние в `/opt/gate.apitly.ru/state/` (`MAILER_STATE_DIR`). `MAILER_DRY_RUN=0` (прод), очередь approved email пуста — реальных писем не шлёт.
+- pm2: `pm2 save` + `pm2 startup systemd` (автозапуск nginx+mailer+imapcheck). php-fpm/mysql/caddy — systemd enabled.
+- DNS: gate.apitly.ru → 109.172.6.35.
 
-**БЛОКЕР: Docker не запускает контейнеры на этом сервере.**
-- `/sys/fs/cgroup` смонтирован RO и "locked" на уровне LXC-хоста (`mount -o remount,rw` → write-protected).
-- runc: `error mounting "cgroup" ... permission denied` при создании контейнера.
-- `--cgroupns=host` не помог; попытка `docker run`/pull busybox подвесила I/O (vfs очень медленный, 1 CPU).
-- ПРИЧИНА: LXC-контейнер без прав на перемонтирование cgroup. Решается только на стороне LXC-хоста
-  (privileged/nesting=true + writable cgroup) ИЛИ переездом на полноценную VM/KVM.
+**Проверено снаружи (https://gate.apitly.ru):**
+- `/health` = 200 ok (php 8.1.2, mysql 8.0.46); `/` без токена = 401; `/m/` = 200; http→https = 308.
+- Логин модера → список = 200; `/stats` = 200; `/mailer/` (ops-логин) = 200; API list (moder-token) = 200, без токена = 401.
+- imapcheck: все 3 ящика опрошены без ошибок; mailer: «no approved emails in queue, idling».
 
-**Статус SSH:** после ребута VM (2026-12-07 вечер) новый сервер снова доступен по SSH. docker/containerd не мешают.
-
-**Подтверждено после ребута:** Docker НЕ запускает контейнеры — `docker run hello-world` -> runc
-`error mounting "cgroup" ... permission denied` (cgroup read-only, LXC). vfs не помогает. ВЫВОД:
-на этом сервере деплой ТОЛЬКО нативный (nginx+php-fpm+mysql+caddy), без Docker.
-
-**Разделение доменов (2026-12-07):**
-- Старый сервер (этот, /opt/moder): возвращён `moder.apitly.ru` (Caddy-конфиг восстановлен из /root/moder...bak,
-  gate-конфиг убран с него, PMA_ABSOLUTE_URI=moder.apitly.ru, phpmyadmin пересоздан). /health=200, PMA=200.
-- Публичный guid.zip УДАЛЁН с этого сервера (секреты), .env/dump оставлены в backups/ для истории.
-- Новый сервер 109.172.6.35: A-запись gate.apitly.ru указывает сюда (DNS расходится). Архив
-  /opt/gate.apitly.ru/d29ec24b-...zip лежит и ждёт распаковки.
-
-**План на новом сервере (нативно):**
-- nginx + php-fpm (>=8.1, код использует never/match) + mysql-server 8.0 (дамп с 9.4 совместим:
-  utf8mb4_unicode_ci, без 9.x-конструкций) + caddy (уже стоит).
-- python3 для mailer/imapcheck (systemd или cron).
-- Импорт dump.sql, .env в /opt/gate.apitly.ru/.env (chmod 600), nginx root -> www/public, caddy -> nginx.
-- Проверить снаружи https://gate.apitly.ru/health (ok), / (401), логин, /stats, /mailer (ops).
-
-**Артефакты:**
-- Архив с секретами (`.env` + `dump.sql`) скачан НА НОВЫЙ сервер: `/opt/gate.apitly.ru/d29ec24b-bf58-40f9-9a87-8be0ae4d0c13.zip` (ещё НЕ распакован).
-- На старом сервере копии для истории: `/opt/moder/backups/env.prod`, `/opt/moder/backups/dump.sql`.
-- Публичный URL zip со старого сервера удалён (уже не нужен).
-- Дамп: 258198 байт, 3 таблицы (moderation_queue/events/schema_meta), schema_version=4, MySQL 9.4, utf8mb4_unicode_ci.
-
-**Следующий шаг (новая сессия ПРЯМО на новом сервере 109.172.6.35):**
-1. Docker НЕ использовать (cgroup read-only). Раскатать нативно: nginx + php-fpm(>=8.1) + mysql-server 8.0 + python3.
-2. Распаковать архив, .env -> /opt/gate.apitly.ru/.env (chmod 600), импортировать dump.sql в MySQL.
-3. nginx root -> /opt/gate.apitly.ru/www/public (index.php). Caddy (уже установлен) -> reverse_proxy 127.0.0.1:<nginx_port>.
-   Конфиг домена: deploy/gate.apitly.ru.caddy (в git).
-4. mailer/imapcheck — как systemd-сервисы или cron (python3, stdlib, без зависимостей).
-5. Старый сервер продолжает отдавать moder.apitly.ru — новый переключим на gate.apitly.ru после проверки.
+**Детали нативного деплоя (артефакты в git):**
+- `deploy/nginx-native/{nginx-main.conf,gate.conf}` — nginx под pm2 (foreground, свои pid/tmp).
+- `deploy/run_with_env.py` — запуск python-воркеров с env из `.env`.
+- Systemd drop-in: `/etc/systemd/system/php8.1-fpm.service.d/gate-env.conf`.
+- docker НЕ используется (cgroup read-only в LXC). Старый сервер moder.apitly.ru — отдельный, не трогали.
 
 ## In progress
 
