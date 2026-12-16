@@ -1,6 +1,6 @@
 # Current state
 
-Last updated: 2026-12-08 (native migration to gate.apitly.ru DONE)
+Last updated: 2026-12-16 (incident after reboot fixed; pm2 isolated)
 
 > Единственное место, где написано «где мы сейчас». Не дублируй в PROJECT.md.
 
@@ -94,6 +94,32 @@ Last updated: 2026-12-08 (native migration to gate.apitly.ru DONE)
 - `deploy/run_with_env.py` — запуск python-воркеров с env из `.env`.
 - Systemd drop-in: `/etc/systemd/system/php8.1-fpm.service.d/gate-env.conf`.
 - docker НЕ используется (cgroup read-only в LXC). Старый сервер moder.apitly.ru — отдельный, не трогали.
+
+
+### Инцидент после ребута сервера (2026-12-16)
+
+Сервер перезагружался 16.12 ~11:32. После загрузки:
+- **Системный пакетный nginx** (`nginx.service`, enabled при apt install) стартовал первым и занял `:80`
+  → **Caddy упал** (`listen tcp :80: bind: address already in use`). /health снаружи не отвечал.
+- **pm2 dump перезаписан чужим процессом** (`topaiagent.ru` в том же `/root/.pm2` под root) —
+  наши `gate-nginx/gate-mailer/gate-imapcheck` из списка пропали (файлы/конфиги целы).
+- php-fpm + mysql оставались active; наш nginx на 127.0.0.1:39010 не был запущен.
+
+**Починено (2026-12-16):**
+- `systemctl disable --now nginx` — освободили :80 (системный дефолтный nginx нашему стеку не нужен,
+  наш nginx работает под pm2 на 39010). Caddy стартовал, 80/443 заняты.
+- Заново запущены под pm2: `gate-nginx`, `gate-imapcheck`, `gate-mailer`; `pm2 save`
+  (теперь в dump: topaiagent.ru + наши 3).
+- Перепроверено снаружи: /health=200 ok, /=401, /m/=200, логин→список 302→200, /stats=200,
+  /mailer (ops) 302→200, api noauth=401. imapcheck 3/3 ok, mailer «no approved emails, idling».
+
+**Изоляция pm2 (2026-12-16):** на этом сервере в /root/.pm2 живёт чужой проект topaiagent.ru,
+который затирал наш dump. Наши процессы вынесены в ОТДЕЛЬНЫЙ `PM2_HOME=/opt/gate.apitly.ru/.pm2`
+(в .gitignore) и поднимаются своим systemd-юнитом `pm2-gate.service` (enabled, PM2_HOME задан,
+Wants/After mysql+php8.1-fpm+caddy, ExecStart=`pm2 resurrect`). Общий /root/.pm2/dump.pm2 пересохранён
+и содержит только topaiagent.ru — пересечения нет. Управление нашими процессами:
+`PM2_HOME=/opt/gate.apitly.ru/.pm2 pm2 list|logs|restart all`.
+Системный пакетный nginx — `systemctl disable --now nginx` (держать disabled, :80 нужен Caddy).
 
 ## In progress
 

@@ -45,3 +45,4 @@ dump.sql
 state/
 php-fpm.env
 *.pid
+.pm2/
