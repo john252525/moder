@@ -1,24 +1,32 @@
 #!/usr/bin/env python3
-"""Poll IMAP INBOX for all sender accounts, write imap.json to state volume."""
-import imaplib
+"""Poll IMAP INBOX for all sender accounts, write imap.json to state volume.
+
+Пишет по каждому ящику: messages/unseen (счётчики) + unseen_list (заголовки
+непрочитанных: uid/from/subject/date). Чтение — через BODY.PEEK, флаг \\Seen
+не ставится, счётчик непрочитанных не сбивается.
+"""
 import json
 import os
-import re
+import sys
 import time
 from pathlib import Path
+
+# runpy (deploy/run_with_env.py) не кладёт каталог скрипта в sys.path — делаем сами.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from imap_util import imap_host, list_unseen  # noqa: E402
 
 ACCOUNTS = json.loads(os.environ.get('MAILER_ACCOUNTS', '{}') or '{}')
 STATE_FILE = os.environ.get('MAILER_STATE_FILE', '/data/state.json')
 STATE_DIR = Path(STATE_FILE).parent
 OUT = STATE_DIR / 'imap.json'
 POLL = int(os.environ.get('IMAP_POLL_SECONDS', '60'))
-
-
-def imap_host(smtp_host: str) -> str:
-    return 'imap.corp.apitly.ru' if 'corp' in smtp_host else 'imap.mail.ru'
+# Сколько непрочитанных заголовков тянуть на ящик (счётчик — полный, список — ограничен).
+UNSEEN_LIMIT = int(os.environ.get('IMAP_UNSEEN_LIST_LIMIT', '50'))
 
 
 def check(addr: str, acc: dict) -> dict:
+    import imaplib
+    import re
     h = imap_host(acc.get('host', ''))
     try:
         M = imaplib.IMAP4_SSL(h, 993, timeout=10)
@@ -28,13 +36,19 @@ def check(addr: str, acc: dict) -> dict:
         s = data[0].decode() if data else ''
         m = re.search(r'MESSAGES\s+(\d+)', s)
         u = re.search(r'UNSEEN\s+(\d+)', s)
+        unseen_list = []
+        try:
+            unseen_list = list_unseen(acc, limit=UNSEEN_LIMIT)
+        except Exception as e:
+            print(f'unseen_list {addr}: {type(e).__name__}: {e}', flush=True)
         return {'from': addr, 'imap': h,
                 'messages': int(m.group(1)) if m else None,
                 'unseen': int(u.group(1)) if u else None,
+                'unseen_list': unseen_list,
                 'error': None}
     except Exception as e:
         return {'from': addr, 'imap': h, 'messages': None, 'unseen': None,
-                'error': f'{type(e).__name__}: {e}'}
+                'unseen_list': [], 'error': f'{type(e).__name__}: {e}'}
 
 
 def main() -> None:

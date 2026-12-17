@@ -108,6 +108,41 @@ function api_handle(string $method, string $path, array $query): never
         ]);
     }
 
+    // --- GET /api/mailer/message : тело конкретного письма по from+uid (ops) ---
+    // Проксирует локальный imapd (mailer/imap_httpd.py): он тянет письмо через IMAP BODY.PEEK
+    // (флаг \Seen не ставится, счётчик непрочитанных не сбивается).
+    if ($path === '/api/mailer/message' && $method === 'GET') {
+        require_role('ops');
+        $addr = trim((string)($query['from'] ?? ''));
+        $uid = trim((string)($query['uid'] ?? ''));
+        if ($addr === '' || !preg_match('/^\d+$/', $uid)) {
+            throw new ApiError(422, 'validation', "Params 'from' and numeric 'uid' are required");
+        }
+        $host = getenv('IMAP_HTTP_HOST') ?: '127.0.0.1';
+        $port = (int)(getenv('IMAP_HTTP_PORT') ?: 39012);
+        $tok = getenv('MODER_TOKEN_OPS') ?: '';
+        $url = "http://{$host}:{$port}/message?from=" . rawurlencode($addr) . "&uid={$uid}";
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 25,
+            CURLOPT_HEADER => false,
+            CURLOPT_HTTPHEADER => ['X-Auth: ' . $tok, 'Accept: application/json'],
+        ]);
+        $resp = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if ($resp === false) {
+            throw new ApiError(502, 'imapd_unreachable', 'imapd request failed: ' . $err);
+        }
+        $data = json_decode((string)$resp, true);
+        if (!is_array($data)) {
+            throw new ApiError(502, 'imapd_bad_response', 'imapd returned non-JSON');
+        }
+        json_out($data, $code > 0 ? $code : 200);
+    }
+
     // --- GET /api/mailer/status : состояние мейлера (только для роли ops) ---
     if ($path === '/api/mailer/status' && $method === 'GET') {
         require_role('ops');

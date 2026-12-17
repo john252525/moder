@@ -83,6 +83,22 @@ function ui_mailer_content(): string
     </div>
   </div>
 </div>
+
+<!-- Модалка: список непрочитанных писем ящика -->
+<div id="unseenModal" class="modal-back" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" style="max-width:820px">
+    <div class="modal-head"><span id="unseenTitle">Непрочитанные</span><button type="button" class="modal-x" data-close="unseenModal" aria-label="Закрыть">×</button></div>
+    <div class="modal-body" id="unseenBody" style="font-family:inherit;white-space:normal;padding:0"></div>
+  </div>
+</div>
+
+<!-- Модалка: тело письма -->
+<div id="msgModal" class="modal-back" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" style="max-width:820px">
+    <div class="modal-head"><span id="msgTitle">Письмо</span><button type="button" class="modal-x" data-close="msgModal" aria-label="Закрыть">×</button></div>
+    <div class="modal-body" id="msgBody" style="font-family:inherit;white-space:normal"></div>
+  </div>
+</div>
 HTMLU;
 }
 
@@ -162,7 +178,7 @@ function ui_mailer_js(): string
       } else if (box.unseen === 0){
         badge = '<span class="badge b-sent">0</span>';
       } else {
-        badge = '<span class="badge b-pending">'+esc(box.unseen)+'</span> <span class="muted small">из '+esc(box.messages)+'</span>';
+        badge = '<button type="button" class="badge b-pending unseen-open" data-from="'+esc(a.from)+'" title="Показать непрочитанные" style="cursor:pointer;border:none">'+esc(box.unseen)+'</button> <span class="muted small">из '+esc(box.messages)+'</span>';
       }
       html += '<tr><td><b>'+esc(a.from)+'</b></td><td><code>'+esc(a.host)+':'+esc(a.port)+'</code></td><td>'+badge+'</td><td>'+esc(a.from_name||'—')+'</td></tr>';
     });
@@ -217,6 +233,109 @@ function ui_mailer_js(): string
   // Непрочитанные подтягиваем отдельно (сразу и по клику)
   setTimeout(loadInbox, 800);
   setInterval(load,30000);
+
+  // ---- Непрочитанные: клик по счётчику -> список тем; клик по теме -> тело ----
+  var unseenModal = document.getElementById('unseenModal');
+  var unseenBody = document.getElementById('unseenBody');
+  var unseenTitle = document.getElementById('unseenTitle');
+  var msgModal = document.getElementById('msgModal');
+  var msgBody = document.getElementById('msgBody');
+  var msgTitle = document.getElementById('msgTitle');
+
+  function closeModal(m){ if (m) m.hidden = true; }
+  function openModal(m){ if (m) m.hidden = false; }
+
+  function fmtDate(s){
+    if (!s) return '';
+    var d = new Date(s);
+    if (isNaN(d.getTime())) return s;
+    return d.toLocaleString();
+  }
+
+  function showUnseen(from){
+    var box = unseenFor(from);
+    unseenTitle.textContent = 'Непрочитанные: ' + from;
+    var list = (box && box.unseen_list) || [];
+    if (!list.length){
+      unseenBody.innerHTML = '<div style="padding:16px 18px" class="muted small">Нет непрочитанных (или список ещё не собран — нажмите «проверить почту»).</div>';
+    } else {
+      var rows = list.map(function(m){
+        return '<tr class="row unseen-item" data-from="'+esc(from)+'" data-uid="'+esc(m.uid)+'" data-subject="'+esc(m.subject||'')+'">'+
+          '<td style="white-space:nowrap" class="small muted">'+esc(fmtDate(m.date))+'</td>'+
+          '<td class="small">'+esc(m.from)+'</td>'+
+          '<td><b>'+esc(m.subject||'(без темы)')+'</b></td></tr>';
+      }).join('');
+      unseenBody.innerHTML = '<div style="max-height:65vh;overflow:auto"><table class="tbl"><thead><tr><th>Дата</th><th>От</th><th>Тема</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+    }
+    openModal(unseenModal);
+  }
+
+  function showMessage(from, uid, subject){
+    msgTitle.textContent = subject || 'Письмо';
+    msgBody.innerHTML = '<div style="padding:16px 18px" class="muted small">загрузка…</div>';
+    openModal(msgModal);
+    fetch('/api/mailer/message?from='+encodeURIComponent(from)+'&uid='+encodeURIComponent(uid),
+          {headers:{'Accept':'application/json'},credentials:'same-origin'})
+      .then(function(r){return r.json().then(function(d){return {ok:r.ok,code:r.status,d:d};});})
+      .then(function(x){
+        if (!x.ok){
+          msgBody.innerHTML = '<div style="padding:16px 18px"><div class="notice notice-no">Ошибка: '+esc((x.d&&(x.d.message||x.d.error))||('HTTP '+x.code))+'</div></div>';
+          return;
+        }
+        var d = x.d || {};
+        var meta = '<div style="padding:12px 18px;border-bottom:1px solid var(--br)" class="small muted">'+
+          '<div><b>От:</b> '+esc(d.from||'')+'</div>'+
+          '<div><b>Тема:</b> '+esc(d.subject||'')+'</div>'+
+          '<div><b>Дата:</b> '+esc(fmtDate(d.date))+'</div></div>';
+        var body = '';
+        if (d.html){
+          // HTML письма — в песочнице iframe (srcdoc), как в render.php.
+          var doc = '<base target="_blank"><style>body{font:14px/1.5 system-ui,Arial,sans-serif;padding:12px;color:#111;background:#fff}</style>' + d.html;
+          body = '<iframe sandbox referrerpolicy="no-referrer" style="width:100%;height:420px;border:0;background:#fff" srcdoc="'+esc(doc)+'"></iframe>' +
+                 '<details style="padding:0 18px 12px"><summary class="muted small">HTML источника</summary><pre style="white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Menlo,monospace;font-size:12px">'+esc(d.html)+'</pre></details>';
+          if (d.body){
+            body += '<details style="padding:0 18px 16px"><summary class="muted small">Текстовая часть</summary><pre style="white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Menlo,monospace;font-size:13px">'+esc(d.body)+'</pre></details>';
+          }
+        } else if (d.body){
+          body = '<pre style="margin:0;padding:16px 18px;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Menlo,monospace;font-size:13px">'+esc(d.body)+'</pre>';
+        } else {
+          body = '<div style="padding:16px 18px" class="muted small">Пустое тело письма</div>';
+        }
+        msgBody.innerHTML = '<div style="max-height:65vh;overflow:auto">'+meta+body+'</div>';
+      })
+      .catch(function(e){
+        msgBody.innerHTML = '<div style="padding:16px 18px"><div class="notice notice-no">Сеть: '+esc(e.message)+'</div></div>';
+      });
+  }
+
+  // Делегирование кликов: счётчик непрочитанных / тема письма / закрытие модалок
+  document.addEventListener('click', function(ev){
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    var open = t.closest('.unseen-open');
+    if (open){
+      ev.preventDefault();
+      showUnseen(open.getAttribute('data-from'));
+      return;
+    }
+    var item = t.closest('.unseen-item');
+    if (item){
+      ev.preventDefault();
+      showMessage(item.getAttribute('data-from'), item.getAttribute('data-uid'), item.getAttribute('data-subject')||'');
+      return;
+    }
+    var cl = t.closest('[data-close]');
+    if (cl){
+      ev.preventDefault();
+      closeModal(document.getElementById(cl.getAttribute('data-close')));
+      return;
+    }
+    if (t === unseenModal) closeModal(unseenModal);
+    if (t === msgModal) closeModal(msgModal);
+  });
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape'){ closeModal(unseenModal); closeModal(msgModal); }
+  });
 })();
 </script>
 JS;

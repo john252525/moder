@@ -91,3 +91,33 @@ docker compose up -d mailer       # включить
 
 Любая ошибка SMTP -> запись получает `apply_error` и остаётся `approved` для
 повторной попытки. После `max_apply_attempts` (по умолчанию 3) -> `failed`.
+
+
+## Просмотр непрочитанных (imapcheck + imapd)
+
+Два python-процесса (stdlib, без зависимостей), работают с теми же `MAILER_ACCOUNTS`:
+
+- **`imap_state.py`** (поллер) — раз в `IMAP_POLL_SECONDS` опрашивает INBOX каждого ящика
+  и пишет `imap.json`: счётчики `messages/unseen` + список непрочитанных
+  `unseen_list` (uid/from/subject/date, не более `IMAP_UNSEEN_LIST_LIMIT` штук на ящик).
+- **`imap_httpd.py`** (mini HTTP, только localhost `IMAP_HTTP_PORT`, по умолчанию 39012) —
+  по запросу отдаёт тело конкретного письма: `GET /message?from=<addr>&uid=<n>`.
+  Авторизация — заголовок `X-Auth: <IMAP_HTTP_TOKEN|MODER_TOKEN_OPS>`.
+
+**Важно:** оба читают через `BODY.PEEK[...]` (IMAP) — флаг `\Seen` НЕ ставится,
+письма не помечаются прочитанными, счётчик непрочитанных не сбивается.
+
+В `/mailer/` (роль ops) число непрочитанных у ящика — кликабельно: открывается список
+тем непрочитанных; клик по теме грузит тело письма (html — в sandboxed iframe).
+
+### Переменные
+
+| Переменная | Что делает |
+|---|---|
+| `IMAP_POLL_SECONDS` | период опроса ящиков (imapcheck) |
+| `IMAP_UNSEEN_LIST_LIMIT` | сколько непрочитанных заголовков тянуть на ящик (счётчик полный) |
+| `IMAP_HTTP_HOST` / `IMAP_HTTP_PORT` | адрес/порт imapd (локальный) |
+| `IMAP_HTTP_TOKEN` | токен imapd (по умолчанию = `MODER_TOKEN_OPS`) |
+
+В нативном (LXC, не Docker) деплое оба процесса запущены под pm2: `gate-imapcheck` и
+`gate-imapd` (см. `deploy/run_with_env.py`). PHP-прокси: `GET /api/mailer/message` (ops).

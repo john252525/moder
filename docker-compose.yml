@@ -62,6 +62,8 @@ services:
       MAILER_LOG_LEVEL: ${MAILER_LOG_LEVEL:-info}
       MAILER_STATE_DIR: /mailer-state
       MAILER_ACCOUNTS: ${MAILER_ACCOUNTS:-}
+      IMAP_HTTP_HOST: imapd
+      IMAP_HTTP_PORT: "39012"
     volumes:
       - ./www:/var/www/html:cached
       - mailer_state:/mailer-state:ro
@@ -142,8 +144,22 @@ services:
       MAILER_ACCOUNTS: ${MAILER_ACCOUNTS:-}
       MAILER_STATE_FILE: /data/state.json
       IMAP_POLL_SECONDS: ${IMAP_POLL_SECONDS:-60}
+      IMAP_UNSEEN_LIST_LIMIT: ${IMAP_UNSEEN_LIST_LIMIT:-50}
     volumes:
       - mailer_state:/data
+    networks: [moder_net]
+
+  imapd:
+    build:
+      context: ./mailer
+    restart: unless-stopped
+    mem_limit: 64m
+    command: ["python", "-u", "/app/imap_httpd.py"]
+    environment:
+      MAILER_ACCOUNTS: ${MAILER_ACCOUNTS:-}
+      IMAP_HTTP_HOST: 0.0.0.0
+      IMAP_HTTP_PORT: "39012"
+      IMAP_HTTP_TOKEN: ${MODER_TOKEN_OPS:-}
     networks: [moder_net]
 
 volumes:

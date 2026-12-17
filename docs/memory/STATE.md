@@ -1,6 +1,6 @@
 # Current state
 
-Last updated: 2026-12-16 (incident after reboot fixed; pm2 isolated)
+Last updated: 2026-12-16 (iter 021 — просмотр непрочитанных)
 
 > Единственное место, где написано «где мы сейчас». Не дублируй в PROJECT.md.
 
@@ -67,6 +67,24 @@ Last updated: 2026-12-16 (incident after reboot fixed; pm2 isolated)
 - Редактирование любого поля модером: GET /item/{id}/edit + POST /item/{id}/update (все колонки + payload JSON,
   без лишней валидации). Кнопка ✎ в карточке.
 - Фильтр по датам создания: date_from/date_to (UI-форма + API), по created_at в поясе модератора.
+
+
+## Done (iter 021)
+
+- Просмотр непрочитанных писем из `/mailer/`: клик по числу непрочитанных ящика открывает
+  список тем, клик по теме — тело письма.
+- `mailer/imap_util.py` (новый, stdlib): `list_unseen` (заголовки через `BODY.PEEK[HEADER.FIELDS]`),
+  `fetch_message` (тело text+html через `BODY.PEEK[]`). PEEK — флаг `\Seen` не ставится,
+  счётчик непрочитанных не сбивается (проверено: 3 чтения → перезапуск поллера → 5/20/45 без изменений).
+- `mailer/imap_state.py`: счётчики + `unseen_list` (uid/from/subject/date, `IMAP_UNSEEN_LIST_LIMIT`=50).
+  Явный `sys.path.insert` (запуск через runpy/`deploy/run_with_env.py`).
+- `mailer/imap_httpd.py` (новый, stdlib): mini HTTP на 127.0.0.1:39012 — `GET /health`,
+  `GET /message?from=&uid=`. Авторизация `X-Auth` (= `IMAP_HTTP_TOKEN` | `MODER_TOKEN_OPS`).
+- PHP: `GET /api/mailer/message` (ops) — проксирует imapd (curl). Коды: 422 bad uid, 404 unknown account, 401 noauth.
+- UI `/mailer/`: модалки `#unseenModal` (список) + `#msgModal` (тело). HTML — в sandbox iframe, текст — `<pre>`/details.
+- Docker-совместимость в репо: compose-сервис `imapd` + PHP env `IMAP_HTTP_HOST/PORT`, `mailer/Dockerfile` COPY новых py-файлов.
+- pm2 (изолированный `PM2_HOME=/opt/gate.apitly.ru/.pm2`): `gate-imapd` + прежние 3, `pm2 save`.
+- ADR-015, iteration `2026-12-16-021-imap-unseen-viewer.md`.
 
 ## Migration to new server (2026-12-08, DONE)
 
